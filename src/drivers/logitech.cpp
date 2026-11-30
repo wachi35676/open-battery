@@ -317,7 +317,13 @@ bool PollLogitechDevice(PollContext& ctx, USHORT pid, const std::vector<const Hi
 
 }  // namespace
 
+std::mutex& LogitechBus() {
+    static std::mutex bus;
+    return bus;
+}
+
 void PollLogitech(PollContext& ctx) {
+    std::lock_guard<std::mutex> bus(LogitechBus());
     for (auto [vid, pid] : ctx.Products(0x046D)) {
         const bool passthrough = IsPassthroughDongle(pid);
         // The SUPERSTRIKE receiver exposes HID++ on FF43:0301 (short) and FF43:0302 (long).

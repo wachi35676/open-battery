@@ -2,6 +2,7 @@
 // Each driver looks at the enumerated HID collections, talks to the devices it recognises and
 // appends what it finds. A driver claims a device (vendor/product id) once it has handled it so
 // that the generic fallbacks further down the chain do not report it twice.
+#include <mutex>
 #include <set>
 #include <utility>
 #include <vector>
@@ -137,6 +138,8 @@ void PollLogitechG435(PollContext& ctx);  // G435 headset on the 046D:0ADF dongl
 void PollAstro(PollContext& ctx);  // A50 X / Gen 5 vendor protocol (before generic Logitech)
 void PollG435(PollContext& ctx);     // Logitech G435 on the Realtek receiver 046D:0ACB (read every 30 min)
 void G435RequestRead();               // make the next poll read the G435 now ("Refresh now")
+// Held while talking HID++ to a Logitech device, by the battery poll and by mouse_settings.
+std::mutex& LogitechBus();
 void PollLogitech(PollContext& ctx);
 void PollRazer(PollContext& ctx);
 void PollSteelSeries(PollContext& ctx);

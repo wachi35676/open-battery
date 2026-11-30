@@ -23,17 +23,28 @@ struct Labels {
     std::wstring summary, emptyTitle, emptyBody;
     std::wstring headset, mouse, keyboard, phone, gamepad;  // names under the levels on the desk
 };
-// One row of the controls shown under the desk for the device the user opened.
+// One block of the controls shown under the desk for the device the user opened. What the fields mean by kind:
+//   Tabs     options, selected
+//   Buttons  the mouse's two main buttons as tiles: options (names), details (a line under each), selected
+//   Ramp     rising bars for min..max: label, value, text; options[0] (if any) is an "off" tile, value < min
+//   Track    label, options, selected
+//   Stepper  - value +: text (the big value), label (under it), value, min, max, step
+//   Level    a mute button and a level slider: label, text, glyph, on (muted), toggle (the button's id), value
+//   Action   label, glyph
+//   Note     text
+//   Space    value: its height
 struct Control {
-    enum class Kind { Header, Toggle, Slider, Choice, Action, Note };
+    enum class Kind { Tabs, Buttons, Ramp, Track, Stepper, Level, Action, Note, Space };
     Kind kind = Kind::Note;
     int id = 0;
+    int toggle = 0;
     std::wstring label;
-    std::wstring text;           // a slider's value as shown; a note's text
+    std::wstring text;
+    std::function<std::wstring(float)> format;  // the text for a value while it is dragged
     wchar_t glyph = 0;
-    bool on = false;             // Toggle
-    float value = 0, min = 0, max = 1, step = 0;  // Slider
-    std::vector<std::wstring> options;           // Choice
+    bool on = false;
+    float value = 0, min = 0, max = 1, step = 0;
+    std::vector<std::wstring> options, details;
     int selected = -1;
     bool enabled = true;
 };
@@ -48,7 +59,7 @@ struct Model {
     fluent::Backdrop backdrop = fluent::Backdrop::Mica;
 };
 // Expand: a device was opened or closed (send controls for Expanded() with Update). Control: a control was
-// changed (`id`, `value`: toggle 0/1, slider value, option index). Preview: a slider is being dragged.
+// changed (`id`, `value`: toggle 0/1, the new value, or the option index). Preview: something is being dragged.
 enum class Command { Refresh, Settings, History, DesktopSettings, Expand, Control, Preview };
 // `key` is the device concerned.
 using Handler = std::function<void(Command cmd, const std::wstring& key, int id, float value)>;

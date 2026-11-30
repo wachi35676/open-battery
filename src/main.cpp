@@ -27,6 +27,7 @@
 #include "widget.h"
 #include "flyout.h"
 #include "device_controls.h"
+#include "mouse_settings.h"
 #include "settings_window.h"
 #include "fluent.h"
 #include "app_version.h"
@@ -35,6 +36,7 @@ namespace {
 
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_RESULTS = WM_APP + 2;
+constexpr UINT WM_MOUSE_STATE = WM_APP + 4;  // mouse_settings has a new reading
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
@@ -1050,7 +1052,12 @@ void OnFlyoutCommand(flyout::Command cmd, const std::wstring& key, int id, float
             if (it != g_entries.end()) battery_history::Show(g_hwnd, key, DisplayName(it->second));
             break;
         }
-        case flyout::Command::Expand: RefreshFlyout(); break;
+        case flyout::Command::Expand: {
+            auto it = g_entries.find(key);
+            if (it != g_entries.end()) controls::Opened(it->second.st);
+            RefreshFlyout();
+            break;
+        }
         case flyout::Command::Control:
         case flyout::Command::Preview: {
             auto it = g_entries.find(key);
@@ -1383,6 +1390,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     switch (msg) {
+        case WM_MOUSE_STATE:
+            RefreshFlyout();
+            return 0;
         case WM_RESULTS: {
             auto* v = reinterpret_cast<std::vector<DeviceStatus>*>(lp);
             OnResults(*v);
@@ -1618,6 +1628,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     UpdatePlaceholder();  // something to click on until the first poll finishes
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
+    mouse::Start(g_hwnd, WM_MOUSE_STATE);
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
@@ -1627,6 +1638,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     // drain results posted after shutdown started
     while (PeekMessageW(&m, nullptr, WM_RESULTS, WM_RESULTS, PM_REMOVE)) delete reinterpret_cast<std::vector<DeviceStatus>*>(m.lParam);
     if (notify) UnregisterDeviceNotification(notify);
+    mouse::Stop();  // finishes a change that is being written
     if (g_worker) CloseHandle(g_worker);
     ReleaseMutex(mutex);
     return 0;

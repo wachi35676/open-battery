@@ -81,7 +81,8 @@ Materials SceneColors(bool light) {
 
 int g_stage = 99;  // build stage (WB_FLYOUT_STAGE): 0 backdrop, 1 desk, 2 devices, 3 labels, 4 footer, 5 animation
 
-enum class HitKind { Settings, Refresh, Device, Close, Toggle, Slider, Choice, Action };
+// Select: a control gets the value `index`. Drag: a ramp or slider.
+enum class HitKind { Settings, Refresh, Device, Close, Select, Drag };
 struct Hit {
     D2D1_RECT_F r;
     HitKind kind;
@@ -908,27 +909,155 @@ void DrawLabel(const fluent::Palette& c, const flyout::Device& d, const Anchor& 
 
 // ---- the controls of the opened device ---------------------------------------------------------
 
-constexpr float kCardPad = 12, kCardInset = 12, kHeadH = 40;
+// ---- the controls of the opened device --------------------------------------------------------
+// No box around them and no row per setting: plain headings, big touch targets, and pictures where a number
+// alone says little. Selected means an accent tint with an accent outline.
+
+constexpr float kCtlPad = 16, kHeadH = 44, kCtlGap = 12;
 
 bool ControlsShown() { return !cv->expanded.empty() && cv->model.expanded == cv->expanded; }
 
 float ControlHeight(const flyout::Control& k) {
     using K = flyout::Control::Kind;
     switch (k.kind) {
-        case K::Header: return 28;
-        case K::Toggle: return 40;
-        case K::Slider: return 54;
-        case K::Choice: return k.label.empty() ? 40.f : 62.f;
-        case K::Action: return 36;
+        case K::Tabs: return 36 + kCtlGap;
+        case K::Buttons: return 64 + kCtlGap;
+        case K::Ramp: case K::Track: return 56 + kCtlGap;
+        case K::Stepper: return 56 + kCtlGap;
+        case K::Level: return 56 + 8;
+        case K::Space: return k.value;
         default: return 36;
     }
 }
 
 float ControlsHeight() {
     if (!ControlsShown()) return 0;
-    float h = kHeadH + kCardPad / 2;
+    float h = kHeadH;
     for (const auto& k : cv->model.controls) h += ControlHeight(k);
-    return 8 + h + 8;
+    return h + 8;
+}
+
+D2D1_COLOR_F WithAlpha(D2D1_COLOR_F c, float a) { c.a = a; return c; }
+
+// The fill of tracks, tab bars and empty bars. The light theme's control colour is almost white, which would
+// vanish on a light surface.
+D2D1_COLOR_F Groove(const fluent::Palette& c) { return cv->model.light ? c.divider : c.control; }
+
+// The background of something selectable.
+void Tile(const fluent::Palette& c, D2D1_RECT_F r, float radius, bool selected, Look look) {
+    if (selected) {
+        cv->paint.Fill(r, radius, WithAlpha(c.accent, look == Look::Hover ? .24f : .18f));
+        cv->paint.Stroke({ r.left + .5f, r.top + .5f, r.right - .5f, r.bottom - .5f }, radius, WithAlpha(c.accent, .9f), 1.2f);
+    } else {
+        cv->paint.Fill(r, radius, look == Look::Press ? c.controlPressed : look == Look::Hover ? c.controlHover : c.control);
+    }
+}
+
+// A mouse seen from above with one of its two main buttons lit.
+void MouseButtonPicture(const fluent::Palette& c, float x, float y, bool right, bool selected) {
+    D2D1_RECT_F body{ x, y, x + 24, y + 36 };
+    float mid = x + 12, split = y + 16;
+    cv->paint.Clip(right ? D2D1_RECT_F{ mid, y, x + 24, split } : D2D1_RECT_F{ x, y, mid, split });
+    cv->paint.Fill(body, 12, selected ? c.accent : c.textSecondary);
+    cv->paint.Unclip();
+    cv->paint.Stroke(body, 12, c.textSecondary, 1.2f);
+    cv->paint.Line({ x, split }, { x + 24, split }, c.textSecondary, 1.2f);
+    cv->paint.Line({ mid, y }, { mid, split }, c.textSecondary, 1.2f);
+    cv->paint.Fill({ mid - 2, y + 5, mid + 2, y + 12 }, 2, c.textSecondary);
+}
+
+// A segmented track: one option lit.
+void DrawTrack(const fluent::Palette& c, const flyout::Control& k, D2D1_RECT_F r) {
+    cv->paint.Fill(r, 8, Groove(c));
+    size_t n = k.options.size();
+    if (!n) return;
+    float w = (r.right - r.left) / n;
+    for (size_t i = 0; i < n; i++) {
+        D2D1_RECT_F cell{ r.left + i * w, r.top, r.left + (i + 1) * w, r.bottom };
+        D2D1_RECT_F seg{ cell.left + 2, cell.top + 2, cell.right - 2, cell.bottom - 2 };
+        bool sel = (int)i == k.selected;
+        Look look = k.enabled ? LookOf(cell) : Look::Rest;
+        if (sel) Tile(c, seg, 6, true, look);
+        else if (look != Look::Rest) cv->paint.Fill(seg, 6, c.controlHover);
+        cv->paint.Text(k.options[i], fluent::kCaption, sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, cell,
+                       sel ? c.text : c.textSecondary, 1);
+        if (k.enabled) cv->hits.push_back({ cell, HitKind::Select, cv->expanded, k.id, (int)i });
+    }
+}
+
+void Heading(const fluent::Palette& c, const std::wstring& label, const std::wstring& value, float l, float r, float y) {
+    cv->paint.Text(label, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { l, y, r, y + 18 }, c.textSecondary);
+    if (!value.empty())
+        cv->paint.Text(value, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { r - 90, y, r, y + 18 }, c.text, 2);
+}
+
+// Rising bars, filled up to the value: click one or drag across them. An "off" tile may sit at the end.
+void DrawRamp(const fluent::Palette& c, const flyout::Control& k, float l, float r, float y) {
+    Heading(c, k.label, k.text, l, r, y);
+    constexpr float kOffW = 52, kBarGap = 4;
+    float top = y + 22, base = y + 56;
+    float right = k.options.empty() ? r : r - kOffW - 10;
+    D2D1_RECT_F area{ l, top - 2, right, base + 2 };
+    int n = std::max(1, (int)(k.max - k.min) + 1);
+    float w = (right - l - kBarGap * (n - 1)) / n;
+    bool hot = k.enabled && (cv->dragging == k.id || Inside(area));
+    for (int i = 0; i < n; i++) {
+        float x = l + i * (w + kBarGap), h = n > 1 ? 14 + 20.f * i / (n - 1) : 34;
+        D2D1_RECT_F bar{ x, base - h, x + w, base };
+        bool filled = k.value >= k.min + i;
+        cv->paint.Fill(bar, 3, filled ? c.accent : Groove(c));
+        if (!filled && hot) cv->paint.Fill(bar, 3, c.subtleHover);
+    }
+    if (k.enabled) cv->hits.push_back({ area, HitKind::Drag, cv->expanded, k.id });
+    if (!k.options.empty()) {
+        D2D1_RECT_F off{ r - kOffW, base - 30, r, base };
+        bool sel = k.value < k.min;
+        Tile(c, off, 6, sel, k.enabled ? LookOf(off) : Look::Rest);
+        cv->paint.Text(k.options[0], fluent::kCaption, sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, off,
+                       sel ? c.text : c.textSecondary, 1);
+        if (k.enabled) cv->hits.push_back({ off, HitKind::Select, cv->expanded, k.id, 0 });
+    }
+}
+
+// - value +, in one wide pill.
+void DrawStepper(const fluent::Palette& c, const flyout::Control& k, float l, float r, float y) {
+    cv->paint.Fill({ l, y, r, y + 56 }, 28, c.card);
+    const wchar_t kMinus = 0xE738, kPlus = 0xE710;
+    for (int dir : { -1, 1 }) {
+        float cx = dir < 0 ? l + 28 : r - 28;
+        D2D1_RECT_F b{ cx - 20, y + 8, cx + 20, y + 48 };
+        int next = (int)std::clamp(k.value + dir * k.step, k.min, k.max);
+        bool can = k.enabled && next != (int)k.value;
+        Look look = can ? LookOf(b) : Look::Rest;
+        cv->paint.Circle(cx, y + 28, 20, look == Look::Press ? c.controlPressed : look == Look::Hover ? c.controlHover : c.control);
+        cv->paint.Glyph(dir < 0 ? kMinus : kPlus, 14, b, can ? c.text : c.textDisabled);
+        if (can) cv->hits.push_back({ b, HitKind::Select, cv->expanded, k.id, next });
+    }
+    cv->paint.Text(k.text, 24, DWRITE_FONT_WEIGHT_SEMI_BOLD, { l + 56, y + 5, r - 56, y + 37 }, c.text, 1);
+    cv->paint.Text(k.label, fluent::kCaption, DWRITE_FONT_WEIGHT_NORMAL, { l + 56, y + 35, r - 56, y + 51 }, c.textSecondary, 1);
+}
+
+// A round mute button and a pill holding the level.
+void DrawLevel(const fluent::Palette& c, const flyout::Control& k, float l, float r, float y) {
+    D2D1_RECT_F mute{ l, y, l + 56, y + 56 };
+    Look look = k.enabled ? LookOf(mute) : Look::Rest;
+    D2D1_COLOR_F fill = k.on ? (look == Look::Hover ? c.accentHover : c.accent)
+                             : look == Look::Press ? c.controlPressed : look == Look::Hover ? c.controlHover : c.control;
+    cv->paint.Circle(l + 28, y + 28, 28, fill);
+    cv->paint.Glyph(k.glyph, 20, mute, k.on ? c.onAccent : c.text);
+    if (k.enabled) cv->hits.push_back({ mute, HitKind::Select, cv->expanded, k.toggle, k.on ? 0 : 1 });
+
+    float x = l + 66;
+    cv->paint.Fill({ x, y, r, y + 56 }, 28, c.card);
+    cv->paint.Text(k.label, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { x + 20, y + 8, r - 70, y + 26 }, c.textSecondary);
+    cv->paint.Text(k.text, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { r - 80, y + 8, r - 20, y + 26 }, c.text, 2);
+    D2D1_RECT_F track{ x + 10, y + 26, r - 10, y + 52 };
+    float f = k.max > k.min ? (k.value - k.min) / (k.max - k.min) : 0;
+    float keep = cv->paint.alpha;
+    if (k.on) cv->paint.alpha *= .5f;
+    fluent::Slider(cv->paint, c, track, f, cv->dragging == k.id ? Look::Press : LookOf(track));
+    cv->paint.alpha = keep;
+    if (k.enabled) cv->hits.push_back({ track, HitKind::Drag, cv->expanded, k.id });
 }
 
 void DrawControls(const fluent::Palette& c, float top) {
@@ -937,80 +1066,79 @@ void DrawControls(const fluent::Palette& c, float top) {
     for (const auto& d : cv->model.devices)
         if (d.key == cv->expanded) dev = &d;
     if (!dev) return;
-    float x0 = kCardInset, x1 = kWidth - kCardInset, y = top + 8;
-    float h = ControlsHeight() - 16;
-    D2D1_RECT_F card{ x0, y, x1, y + h };
-    cv->paint.Fill(card, 8, c.card);
-    cv->paint.Stroke(card, 8, c.cardStroke);
-    float l = x0 + kCardPad, r = x1 - kCardPad;
+    float l = kCtlPad, r = kWidth - kCtlPad, y = top;
 
-    // Header: the device and a button to close its controls.
-    cv->paint.Glyph(fluent::DeviceGlyph(dev->kind, dev->bluetooth), 16, { l - 2, y + 8, l + 22, y + 32 }, c.text);
-    cv->paint.Text(dev->name, fluent::kBody, DWRITE_FONT_WEIGHT_SEMI_BOLD, { l + 28, y + 10, r - 36, y + 30 }, c.text);
-    D2D1_RECT_F close{ r - 28, y + 6, r + 4, y + 36 };
+    // The device and a button to close its controls.
+    cv->paint.Rect({ l, y, r, y + 1 }, c.divider);
+    cv->paint.Glyph(fluent::DeviceGlyph(dev->kind, dev->bluetooth), 16, { l - 2, y + 11, l + 22, y + 35 }, c.text);
+    cv->paint.Text(dev->name, fluent::kBody, DWRITE_FONT_WEIGHT_SEMI_BOLD, { l + 28, y + 13, r - 36, y + 33 }, c.text);
+    D2D1_RECT_F close{ r - 28, y + 8, r + 4, y + 38 };
     fluent::IconButton(cv->paint, c, close, fluent::glyph::ChevronUp, 12, LookOf(close));
     cv->hits.push_back({ close, HitKind::Close, cv->expanded });
     y += kHeadH;
-    cv->paint.Rect({ x0, y - 1, x1, y }, c.divider);
 
     for (const auto& k : cv->model.controls) {
-        float hh = ControlHeight(k);
-        D2D1_RECT_F row{ x0 + 4, y, x1 - 4, y + hh };
-        float cy = y + hh / 2;
         float keep = cv->paint.alpha;
         if (!k.enabled) cv->paint.alpha *= .45f;
         switch (k.kind) {
-            case K::Header:
-                cv->paint.Text(k.label, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { l, y + 6, r, y + hh }, c.textSecondary);
-                break;
-            case K::Toggle: {
-                Look look = k.enabled ? LookOf(row) : Look::Disabled;
-                if (look == Look::Hover) cv->paint.Fill(row, 4, c.subtleHover);
-                if (k.glyph) cv->paint.Glyph(k.glyph, 16, { l - 2, cy - 12, l + 22, cy + 12 }, c.text);
-                cv->paint.Text(k.label, fluent::kBody, DWRITE_FONT_WEIGHT_NORMAL, { l + (k.glyph ? 30 : 0), cy - 10, r - 48, cy + 10 }, c.text);
-                fluent::ToggleSwitch(cv->paint, c, r, cy, k.on, look);
-                if (k.enabled) cv->hits.push_back({ row, HitKind::Toggle, cv->expanded, k.id, k.on ? 0 : 1 });
-                break;
-            }
-            case K::Slider: {
-                cv->paint.Text(k.label, fluent::kBody, DWRITE_FONT_WEIGHT_NORMAL, { l, y + 4, r - 60, y + 24 }, c.text);
-                cv->paint.Text(k.text, fluent::kCaption, DWRITE_FONT_WEIGHT_NORMAL, { r - 90, y + 5, r, y + 23 }, c.textSecondary, 2);
-                D2D1_RECT_F track{ l - 10, y + 24, r + 10, y + 50 };
-                float f = k.max > k.min ? (k.value - k.min) / (k.max - k.min) : 0;
-                fluent::Slider(cv->paint, c, track, f, cv->dragging == k.id ? Look::Press : LookOf(track));
-                if (k.enabled) cv->hits.push_back({ track, HitKind::Slider, cv->expanded, k.id });
-                break;
-            }
-            case K::Choice: {
-                float oy = y + 4;
-                if (!k.label.empty()) {
-                    cv->paint.Text(k.label, fluent::kBody, DWRITE_FONT_WEIGHT_NORMAL, { l, y + 4, r, y + 24 }, c.text);
-                    oy = y + 26;
-                }
-                size_t n = k.options.size();
-                float gap = 4, w = n ? (r - l - gap * (n - 1)) / n : 0;
-                for (size_t i = 0; i < n; i++) {
-                    D2D1_RECT_F seg{ l + i * (w + gap), oy, l + i * (w + gap) + w, oy + 30 };
-                    fluent::Segment(cv->paint, c, seg, k.options[i], (int)i == k.selected, LookOf(seg));
-                    if (k.enabled) cv->hits.push_back({ seg, HitKind::Choice, cv->expanded, k.id, (int)i });
+            case K::Tabs: {
+                D2D1_RECT_F bar{ l, y, r, y + 36 };
+                cv->paint.Fill(bar, 8, Groove(c));
+                float w = (r - l) / std::max<size_t>(1, k.options.size());
+                for (size_t i = 0; i < k.options.size(); i++) {
+                    D2D1_RECT_F cell{ l + i * w, y, l + (i + 1) * w, y + 36 };
+                    D2D1_RECT_F tab{ cell.left + 3, cell.top + 3, cell.right - 3, cell.bottom - 3 };
+                    bool sel = (int)i == k.selected;
+                    if (sel) {  // raised out of the bar
+                        cv->paint.Fill(tab, 6, c.control);
+                        if (!cv->model.light) cv->paint.Fill(tab, 6, c.controlHover);
+                    } else if (Inside(cell)) cv->paint.Fill(tab, 6, c.subtleHover);
+                    cv->paint.Text(k.options[i], fluent::kBody, sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, cell,
+                                   sel ? c.text : c.textSecondary, 1);
+                    cv->hits.push_back({ cell, HitKind::Select, cv->expanded, k.id, (int)i });
                 }
                 break;
             }
+            case K::Buttons: {
+                float w = (r - l - 8) / 2;
+                for (size_t i = 0; i < k.options.size() && i < 2; i++) {
+                    D2D1_RECT_F tile{ l + i * (w + 8), y, l + i * (w + 8) + w, y + 64 };
+                    bool sel = (int)i == k.selected;
+                    Tile(c, tile, 8, sel, LookOf(tile));
+                    MouseButtonPicture(c, tile.left + 12, y + 14, i == 1, sel);
+                    cv->paint.Text(k.options[i], fluent::kBody, DWRITE_FONT_WEIGHT_SEMI_BOLD, { tile.left + 46, y + 12, tile.right - 2, y + 32 }, c.text);
+                    if (i < k.details.size())
+                        cv->paint.Text(k.details[i], fluent::kCaption, DWRITE_FONT_WEIGHT_NORMAL,
+                                       { tile.left + 46, y + 34, tile.right - 2, y + 52 }, c.textSecondary);
+                    cv->hits.push_back({ tile, HitKind::Select, cv->expanded, k.id, (int)i });
+                }
+                break;
+            }
+            case K::Ramp: DrawRamp(c, k, l, r, y); break;
+            case K::Track:
+                Heading(c, k.label, L"", l, r, y);
+                DrawTrack(c, k, { l, y + 22, r, y + 56 });
+                break;
+            case K::Stepper: DrawStepper(c, k, l, r, y); break;
+            case K::Level: DrawLevel(c, k, l, r, y); break;
             case K::Action: {
+                D2D1_RECT_F row{ l - 8, y, r + 8, y + 36 };
+                float cy = y + 18;
                 Look look = LookOf(row);
                 if (look != Look::Rest) cv->paint.Fill(row, 4, look == Look::Press ? c.subtlePressed : c.subtleHover);
-                if (k.glyph) cv->paint.Glyph(k.glyph, 14, { l - 2, cy - 12, l + 20, cy + 12 }, c.text);
-                cv->paint.Text(k.label, fluent::kBody, DWRITE_FONT_WEIGHT_NORMAL, { l + (k.glyph ? 30 : 0), cy - 10, r - 24, cy + 10 }, c.text);
+                if (k.glyph) cv->paint.Glyph(k.glyph, 14, { l - 2, cy - 12, l + 20, cy + 12 }, c.textSecondary);
+                cv->paint.Text(k.label, fluent::kCaption, DWRITE_FONT_WEIGHT_NORMAL, { l + 28, cy - 10, r - 24, cy + 10 }, c.textSecondary);
                 cv->paint.Glyph(fluent::glyph::ChevronRight, 12, { r - 16, cy - 10, r + 4, cy + 10 }, c.textSecondary);
-                if (k.enabled) cv->hits.push_back({ row, HitKind::Action, cv->expanded, k.id });
+                cv->hits.push_back({ row, HitKind::Select, cv->expanded, k.id, 0 });
                 break;
             }
-            default:
-                cv->paint.Text(k.text, fluent::kCaption, DWRITE_FONT_WEIGHT_NORMAL, { l, y, r, y + hh }, c.textSecondary, 0, true);
+            case K::Note:
+                cv->paint.Text(k.text, fluent::kCaption, DWRITE_FONT_WEIGHT_NORMAL, { l, y, r, y + 36 }, c.textSecondary, 0, true);
                 break;
+            default: break;
         }
         cv->paint.alpha = keep;
-        y += hh;
+        y += ControlHeight(k);
     }
 }
 
@@ -1020,10 +1148,13 @@ flyout::Control* FindControl(int id) {
     return nullptr;
 }
 
-// The slider value under the mouse, snapped to its step.
+// The value under the mouse of a dragged bar ramp or level slider.
 float SliderValue(const flyout::Control& k, float mouseX) {
-    float left = cv->dragRect.left + 10, right = cv->dragRect.right - 10;
+    bool ramp = k.kind == flyout::Control::Kind::Ramp;
+    float inset = ramp ? 0.f : 10.f;
+    float left = cv->dragRect.left + inset, right = cv->dragRect.right - inset;
     float f = right > left ? std::clamp((mouseX / cv->paint.scale - left) / (right - left), 0.f, 1.f) : 0;
+    if (ramp) return std::min(k.max, k.min + std::floor(f * (k.max - k.min + 1)));  // the bar under the pointer
     float v = k.min + f * (k.max - k.min);
     if (k.step > 0) v = k.min + std::round((v - k.min) / k.step) * k.step;
     return std::clamp(v, k.min, k.max);
@@ -1285,14 +1416,17 @@ void Activate(const Hit& hit) {
             StartTimer();
             Notify(flyout::Command::Refresh, L"");
             break;
-        case HitKind::Toggle:
-        case HitKind::Choice:
+        case HitKind::Select: {
+            // A stepper shows its new value at once, so quick clicks add up.
+            if (flyout::Control* k = FindControl(hit.id))
+                if (k->kind == flyout::Control::Kind::Stepper && k->id == hit.id) {
+                    k->value = (float)hit.index;
+                    if (k->format) k->text = k->format(k->value);
+                }
             Notify(flyout::Command::Control, hit.key, hit.id, (float)hit.index);
             break;
-        case HitKind::Action:
-            Notify(flyout::Command::Control, hit.key, hit.id, 0);
-            break;
-        case HitKind::Slider: break;  // handled while dragging
+        }
+        case HitKind::Drag: break;  // handled while dragging
     }
     if (cv->wnd) InvalidateRect(cv->wnd, nullptr, FALSE);
 }
@@ -1372,6 +1506,7 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     float v = SliderValue(*k, (float)cv->mouse.x);
                     if (v != k->value) {
                         k->value = v;
+                        if (k->format) k->text = k->format(v);
                         Notify(flyout::Command::Preview, cv->expanded, k->id, v);
                     }
                 }
@@ -1390,11 +1525,12 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             cv->down = true;
             cv->pressed = HitAt({ (short)LOWORD(lp), (short)HIWORD(lp) });
             SetCapture(h);
-            if (cv->pressed >= 0 && cv->hits[cv->pressed].kind == HitKind::Slider) {
+            if (cv->pressed >= 0 && cv->hits[cv->pressed].kind == HitKind::Drag) {
                 cv->dragging = cv->hits[cv->pressed].id;
                 cv->dragRect = cv->hits[cv->pressed].r;
                 if (flyout::Control* k = FindControl(cv->dragging)) {
                     k->value = SliderValue(*k, (float)(short)LOWORD(lp));
+                    if (k->format) k->text = k->format(k->value);
                     Notify(flyout::Command::Preview, cv->expanded, k->id, k->value);
                 }
             }
@@ -1464,7 +1600,10 @@ void TakeModel(const flyout::Model& model) {
     if (k) dragged = k->value;
     cv->model = model;
     if (k)
-        if (flyout::Control* now = FindControl(cv->dragging)) now->value = dragged;
+        if (flyout::Control* now = FindControl(cv->dragging)) {
+            now->value = dragged;
+            if (now->format) now->text = now->format(dragged);
+        }
     cv->modelStamp++;
 }
 

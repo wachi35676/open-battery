@@ -49,6 +49,11 @@ a leader line to its level.
 - Click a device (or its label) to open its controls under the desk, with its battery history. Devices that have no place on
   the desk are listed under it. A headset has microphone mute and level, headphone mute and volume: these are Windows' own
   audio controls, so muting the microphone silences it for every app.
+- A Logitech mouse with analog (HITS) main buttons, tested on the PRO X2 SUPERSTRIKE, has its own settings there:
+  actuation point, rapid trigger and click haptics for each button, DPI, polling rate and gaming surface. They are
+  read from and saved to the mouse's onboard profile, so they keep working without this app or G HUB. G HUB takes the
+  mouse over while it runs, so changes are disabled until you close it (turn off its start with Windows under
+  *Settings > Apps > Startup*).
 - The footer has the summary, *Refresh* and *Settings*. Esc or a click elsewhere closes the panel.
 - *Panel background* in settings picks Mica, Acrylic, or Clear glass, which is more see-through.
 
@@ -423,7 +428,7 @@ the remaining vendors are planned follow-up phases.
 
 ## How it works
 
-Each vendor driver in [`src/drivers/`](src/drivers) recognises its devices by USB vendor and product ID, and only ever sends read-only battery queries. Unknown devices are never written to. The generic fallbacks (HID battery usage, Bluetooth, XInput, HeadsetControl) only look at devices no vendor driver has claimed.
+Each vendor driver in [`src/drivers/`](src/drivers) recognises its devices by USB vendor and product ID, and sends read-only battery queries. The one exception is the mouse settings above: when you change one, the mouse's onboard profile is rewritten, checked by reading it back, and restored if it differs. The profile as it was before the first change is kept in `%APPDATA%\WirelessBattery\mouse-backup`. Unknown devices are never written to. The generic fallbacks (HID battery usage, Bluetooth, XInput, HeadsetControl) only look at devices no vendor driver has claimed.
 
 The taskbar widget is a layered child window of `Shell_TrayWnd`, placed left of `TrayNotifyWnd`. If Explorer restarts, it is re-created.
 

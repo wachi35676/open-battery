@@ -3,8 +3,11 @@
 // settings, each drawn as what it physically does rather than as one more slider.
 //
 //   Actuation point  an arrow pressing down onto a line: the lower the line, the further the press before the click.
-//   Rapid trigger    the finger hopping on the button: low hops = a short release, so the clicks come quicker.
-//   Click haptics    a dot sending out ripples: more ripples = a stronger buzz.
+//   Rapid trigger    an arrow coming back up off a line: the shorter it is, the sooner the button can click again.
+//   Click haptics    a dot with rings spreading under it: more rings = a stronger buzz.
+//
+// The headings and the button tiles carry the same three ideas as small marks: a button cap seen from the
+// side with a down arrow, the cap with an up arrow, and an arrow landing on a dot that sends out rings.
 //
 // Layout, in DIPs, for a panel whose content is 328 wide. Stack the blocks with kGap after each one:
 //

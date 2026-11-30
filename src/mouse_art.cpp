@@ -66,64 +66,68 @@ void Tile(Painter& p, const Palette& c, D2D1_RECT_F r, float radius, bool select
 }
 
 // ---- the pictures ------------------------------------------------------------------------------
-// The small ones (14 x 14, top left at x, y) mark the headings and the values on the button tiles.
+// One family of line drawings: a button seen from the side (a cap, narrower at the top), an arrow for the
+// way it moves, and flat rings for the buzz spreading from the click.
 
-// An arrow pointing down from `top` to `tip`. One stroke, so a translucent colour does not double up
-// where the head meets the shaft.
-void Arrow(Painter& p, float cx, float top, float tip, float wing, D2D1_COLOR_F col, float stroke) {
-    D2D1_POINT_2F pts[] = { { cx, top }, { cx, tip }, { cx - wing, tip - wing }, { cx, tip }, { cx + wing, tip - wing } };
+constexpr float kMark = 18;  // the small ones are kMark x kMark, top left at x, y
+
+// An arrow from `from` to `tip` (down when tip is below). One stroke, so a translucent colour does not
+// double up where the head meets the shaft.
+void Arrow(Painter& p, float cx, float from, float tip, float wing, D2D1_COLOR_F col, float stroke) {
+    float back = tip > from ? tip - wing : tip + wing;
+    D2D1_POINT_2F pts[] = { { cx, from }, { cx, tip }, { cx - wing, back }, { cx, tip }, { cx + wing, back } };
     p.Polyline(pts, 5, col, stroke);
 }
 
-// Actuation: an arrow pressing down onto a line.
-void PressMark(Painter& p, float x, float y, D2D1_COLOR_F col) {
-    float cx = x + 7;
-    D2D1_POINT_2F stop[] = { { x + 2, y + 12 }, { x + 12, y + 12 } };
-    Arrow(p, cx, y + 1.5f, y + 8.5f, 3, col, 1.4f);
-    p.Polyline(stop, 2, col, 1.4f);
+void Bar(Painter& p, float cx, float y, float half, D2D1_COLOR_F col, float stroke) {
+    D2D1_POINT_2F pts[] = { { cx - half, y }, { cx + half, y } };
+    p.Polyline(pts, 2, col, stroke);
 }
 
-// `count` hops side by side, `w` wide in all and `h` high, standing on `base`.
-void Hops(Painter& p, float left, float base, float w, float h, int count, D2D1_COLOR_F col, float stroke) {
-    constexpr int kSteps = 10;
-    D2D1_POINT_2F pts[8 * kSteps + 1];
-    count = std::clamp(count, 1, 8);
-    float each = w / count;
-    int n = 0;
-    for (int i = 0; i < count; i++)
-        for (int s = (i ? 1 : 0); s <= kSteps; s++) {
-            float t = (float)s / kSteps;
-            pts[n++] = { left + (i + t) * each, base - h * std::sin(t * kPi) };
-        }
-    p.Polyline(pts, n, col, stroke);
-}
-
-// Rapid trigger: two quick hops.
-void HopMark(Painter& p, float x, float y, D2D1_COLOR_F col) {
-    Hops(p, x + 1, y + 9, 12, 6, 2, col, 1.4f);
-    D2D1_POINT_2F floor[] = { { x + 1, y + 12 }, { x + 13, y + 12 } };
-    p.Polyline(floor, 2, WithAlpha(col, col.a * .55f), 1.4f);
-}
-
-// A dot with `count` ripples on each side, `gap` apart; the far ones fade a little.
-void Ripples(Painter& p, float cx, float cy, int count, float dot, float first, float gap, D2D1_COLOR_F col, float stroke) {
-    p.Circle(cx, cy, dot, col);
-    for (int i = 0; i < count; i++) {
-        float radius = first + i * gap, a = (40 - i * 3) * kPi / 180;
-        float dx = radius * std::cos(a), dy = radius * std::sin(a);
-        D2D1_COLOR_F k = WithAlpha(col, col.a * (1 - .1f * i));
-        p.Arc({ cx + dx, cy - dy }, { cx + dx, cy + dy }, radius, k, stroke);
-        p.Arc({ cx - dx, cy + dy }, { cx - dx, cy - dy }, radius, k, stroke);
+// Part of a flat ring around cx, cy, from angle a0 to a1 (degrees, clockwise from the right).
+void Ring(Painter& p, float cx, float cy, float rx, float ry, float a0, float a1, D2D1_COLOR_F col, float stroke) {
+    constexpr int kSteps = 28;
+    D2D1_POINT_2F pts[kSteps + 1];
+    for (int i = 0; i <= kSteps; i++) {
+        float a = (a0 + (a1 - a0) * i / kSteps) * kPi / 180;
+        pts[i] = { cx + rx * std::cos(a), cy + ry * std::sin(a) };
     }
+    p.Polyline(pts, kSteps + 1, col, stroke);
 }
 
-// Haptics: a dot with one ripple.
-void BuzzMark(Painter& p, float x, float y, D2D1_COLOR_F col) { Ripples(p, x + 7, y + 7, 1, 1.8f, 5.2f, 0, col, 1.4f); }
+// The button's cap from the side.
+void Cap(Painter& p, float x, float y, D2D1_COLOR_F col, float stroke) {
+    D2D1_POINT_2F pts[] = { { x + 5, y + 2 }, { x + 13, y + 2 }, { x + 16.5f, y + 16 }, { x + 1.5f, y + 16 }, { x + 5, y + 2 }, { x + 13, y + 2 } };
+    p.Polyline(pts, 6, col, stroke);
+}
+
+constexpr float kMarkStroke = 1.4f;
+
+// Actuation: the cap with an arrow pressing down onto a line.
+void PressMark(Painter& p, float x, float y, D2D1_COLOR_F col) {
+    Cap(p, x, y, col, kMarkStroke);
+    Arrow(p, x + 9, y + 5, y + 10.5f, 2.6f, col, kMarkStroke);
+    Bar(p, x + 9, y + 13, 2.6f, col, kMarkStroke);
+}
+
+// Rapid trigger: the cap with an arrow coming back up.
+void ReleaseMark(Painter& p, float x, float y, D2D1_COLOR_F col) {
+    Cap(p, x, y, col, kMarkStroke);
+    Arrow(p, x + 9, y + 13, y + 5.5f, 2.6f, col, kMarkStroke);
+}
+
+// Haptics: an arrow landing on a dot, and the buzz spreading under it.
+void BuzzMark(Painter& p, float x, float y, D2D1_COLOR_F col) {
+    Arrow(p, x + 9, y + 1.5f, y + 7, 2.6f, col, kMarkStroke);
+    p.Circle(x + 9, y + 10.5f, 1.7f, col);
+    Ring(p, x + 9, y + 10.5f, 4.6f, 2.8f, 20, 160, col, kMarkStroke);
+    Ring(p, x + 9, y + 10.5f, 7.6f, 5.6f, 28, 152, col, kMarkStroke);
+}
 
 void Mark(Painter& p, Kind k, float x, float y, D2D1_COLOR_F col) {
     switch (k) {
         case Kind::Actuation: PressMark(p, x, y, col); break;
-        case Kind::Rapid: HopMark(p, x, y, col); break;
+        case Kind::Rapid: ReleaseMark(p, x, y, col); break;
         case Kind::Haptics: BuzzMark(p, x, y, col); break;
     }
 }
@@ -131,8 +135,8 @@ void Mark(Painter& p, Kind k, float x, float y, D2D1_COLOR_F col) {
 std::wstring ValueText(int value, const std::wstring& off) { return value <= 0 ? off : std::to_wstring(value); }
 
 void Heading(Painter& p, const Palette& c, Kind k, D2D1_RECT_F r, const std::wstring& label, const std::wstring& value) {
-    Mark(p, k, r.left, r.top + 2, c.textSecondary);
-    p.Text(label, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { r.left + 20, r.top, r.right - 96, r.top + kHeadH }, c.textSecondary);
+    Mark(p, k, r.left, r.top, c.text);
+    p.Text(label, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { r.left + 24, r.top, r.right - 96, r.top + kHeadH }, c.textSecondary);
     p.Text(value, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { r.right - 92, r.top, r.right, r.top + kHeadH }, c.text, 2);
 }
 
@@ -171,8 +175,8 @@ float Stat(Painter& p, const Palette& c, Kind k, float x, float y, int value, co
     bool isOff = value <= 0;
     std::wstring text = isOff ? off : std::to_wstring(value);
     D2D1_COLOR_F ink = selected ? c.text : c.textSecondary;
-    Mark(p, k, x, y + 2, isOff ? c.textTertiary : selected ? c.accent : c.textSecondary);
-    p.Text(text, fluent::kCaption, selected ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, { x + 17, y, x + 46, y + 18 },
+    Mark(p, k, x, y, isOff ? c.textTertiary : selected ? c.accent : c.textSecondary);
+    p.Text(text, fluent::kCaption, selected ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, { x + 21, y, x + 46, y + 18 },
            isOff ? c.textTertiary : ink);
     return 46;
 }
@@ -205,7 +209,7 @@ void DrawSelector(Painter& p, const Palette& c, bool light, D2D1_RECT_F r, const
         Tile(p, c, tile, 8, sel, hover == i, hover == i && pressed);
         p.Text(i ? rightLabel : leftLabel, fluent::kBody, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                { tile.left + 14, tile.top + 9, tile.right - 8, tile.top + 29 }, sel ? c.text : c.textSecondary);
-        float x = tile.left + 14, y = tile.top + 35;
+        float x = tile.left + 13, y = tile.top + 35;
         x += Stat(p, c, Kind::Actuation, x, y, v.actuation, shortOff, sel);
         x += Stat(p, c, Kind::Rapid, x, y, v.rapid, shortOff, sel);
         Stat(p, c, Kind::Haptics, x, y, v.haptics, shortOff, sel);
@@ -232,15 +236,14 @@ void DrawActuation(Painter& p, const Palette& c, bool light, D2D1_RECT_F r, cons
         float depth = cell.top + 12.5f + (v - 1) * 1.7f;  // where the click registers
         D2D1_COLOR_F ink = Ink(c, s);
         float w = s.selected ? 1.8f : 1.5f;
-        D2D1_POINT_2F stop[] = { { cx - 8, depth }, { cx + 8, depth } };
         Arrow(p, cx, cell.top + 6, depth - 3, 3.5f, ink, w);
-        p.Polyline(stop, 2, ink, w);
+        Bar(p, cx, depth, 6, ink, w);
     }
 }
 
 // ---- rapid trigger -------------------------------------------------------------------------------
-// The finger hopping on the button: the hop is how far it must lift before the next click. Low hops fit
-// many to the row (fast), high ones few.
+// The mirror of the actuation row: the line at the bottom is the pressed button, and the arrow is how far
+// it must come back up before it can click again. A short arrow is a short release.
 
 int RapidAt(D2D1_RECT_F r, float x, float y, bool clamp) { return At(Kind::Rapid, r, x, y, clamp); }
 
@@ -250,20 +253,20 @@ void DrawRapid(Painter& p, const Palette& c, bool light, D2D1_RECT_F r, const st
     value = std::clamp(value, 0, kRapidMax);
     Heading(p, c, Kind::Rapid, r, label, ValueText(value, off));
     Frame(p, c, light, l, off, value, hover, dragging);
-    static const int kCount[] = { 7, 5, 4, 3, 2 };
     for (int v = 1; v <= l.cells; v++) {
         D2D1_RECT_F cell = l.Cell(v);
         CellLook s{ v == value, v == hover };
-        float cx = (cell.left + cell.right) / 2, base = cell.bottom - 10.5f, w = 36;
-        float h = w / kCount[v - 1] * .86f;
+        float cx = (cell.left + cell.right) / 2, base = cell.bottom - 7;
         D2D1_COLOR_F ink = Ink(c, s);
-        Hops(p, cx - w / 2, base, w, h, kCount[v - 1], ink, s.selected ? 1.8f : 1.5f);
-        p.Fill({ cx - w / 2 - 2, base + 3, cx + w / 2 + 2, base + 4.5f }, .75f, WithAlpha(ink, ink.a * .45f));  // the button
+        float w = s.selected ? 1.8f : 1.5f;
+        Bar(p, cx, base, 6, ink, w);
+        Arrow(p, cx, base - 3, base - 7 - (v - 1) * 3.4f, 3.5f, ink, w);
     }
 }
 
 // ---- click haptics -------------------------------------------------------------------------------
-// The click as a dot, and the buzz as ripples leaving it: one for the faintest, five for the strongest.
+// The click as a dot, and the buzz as flat rings spreading under it, as in the heading's mark: one for
+// the faintest, five for the strongest.
 
 int HapticsAt(D2D1_RECT_F r, float x, float y, bool clamp) { return At(Kind::Haptics, r, x, y, clamp); }
 
@@ -276,8 +279,16 @@ void DrawHaptics(Painter& p, const Palette& c, bool light, D2D1_RECT_F r, const 
     for (int v = 1; v <= l.cells; v++) {
         D2D1_RECT_F cell = l.Cell(v);
         CellLook s{ v == value, v == hover };
-        float cx = (cell.left + cell.right) / 2, cy = (cell.top + cell.bottom) / 2;
-        Ripples(p, cx, cy, v, 2.2f, 5.5f, 3.7f, Ink(c, s), 1.5f);
+        constexpr float kFirst = 5.5f, kStep = 3.6f, kFlat = .7f;
+        // The dot and its rings together are centred in the cell.
+        float cx = (cell.left + cell.right) / 2, reach = (kFirst + (v - 1) * kStep) * kFlat;
+        float cy = (cell.top + cell.bottom) / 2 - (reach - 2.2f) / 2;
+        D2D1_COLOR_F ink = Ink(c, s);
+        p.Circle(cx, cy, 2.2f, ink);
+        for (int i = 0; i < v; i++) {
+            float rx = kFirst + i * kStep;
+            Ring(p, cx, cy, rx, rx * kFlat, 24, 156, ink, 1.5f);
+        }
     }
 }
 

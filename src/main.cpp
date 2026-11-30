@@ -26,6 +26,7 @@
 #include "drivers/drivers.h"
 #include "widget.h"
 #include "flyout.h"
+#include "device_controls.h"
 #include "settings_window.h"
 #include "fluent.h"
 #include "app_version.h"
@@ -988,8 +989,16 @@ std::wstring DeviceState(const TrayEntry& e) {
     return T(s.via);
 }
 
-flyout::Model BuildFlyoutModel() {
+// `expanded`: the device whose controls the view shows (empty: none).
+flyout::Model BuildFlyoutModel(const std::wstring& expanded = L"") {
     flyout::Model m;
+    if (!expanded.empty()) {
+        auto it = g_entries.find(expanded);
+        if (it != g_entries.end()) {
+            m.expanded = expanded;
+            m.controls = controls::Build(it->second.st, DisplayName(it->second));
+        }
+    }
     m.light = g_lightTaskbar;
     m.backdrop = (fluent::Backdrop)g_flyoutBackdrop;
     int charging = 0;
@@ -1029,7 +1038,9 @@ flyout::Model BuildFlyoutModel() {
 
 void OpenSettings(settings_window::Page page = settings_window::Page::Taskbar);
 
-void OnFlyoutCommand(flyout::Command cmd, const std::wstring& key) {
+void RefreshFlyout();
+
+void OnFlyoutCommand(flyout::Command cmd, const std::wstring& key, int id, float value) {
     switch (cmd) {
         case flyout::Command::Refresh: G435RequestRead(); SetEvent(g_refreshEvt); break;
         case flyout::Command::Settings: OpenSettings(); break;
@@ -1037,6 +1048,20 @@ void OnFlyoutCommand(flyout::Command cmd, const std::wstring& key) {
         case flyout::Command::History: {
             auto it = g_entries.find(key);
             if (it != g_entries.end()) battery_history::Show(g_hwnd, key, DisplayName(it->second));
+            break;
+        }
+        case flyout::Command::Expand: RefreshFlyout(); break;
+        case flyout::Command::Control:
+        case flyout::Command::Preview: {
+            auto it = g_entries.find(key);
+            if (it == g_entries.end()) break;
+            if (id == controls::kHistory) {
+                flyout::Hide();
+                battery_history::Show(g_hwnd, key, DisplayName(it->second));
+                break;
+            }
+            if (controls::Apply(it->second.st, DisplayName(it->second), id, value, cmd == flyout::Command::Preview))
+                RefreshFlyout();
             break;
         }
     }
@@ -1072,7 +1097,7 @@ flyout::WidgetOptions DeskOptions() {
 
 // The widget never has focus, so it cannot use Mica or Acrylic: it gets glass, frosted glass or a solid fill.
 flyout::Model BuildDeskModel() {
-    flyout::Model m = BuildFlyoutModel();
+    flyout::Model m = BuildFlyoutModel(flyout::WidgetExpanded());
     m.backdrop = g_deskBackdrop == 1 ? fluent::Backdrop::Frosted : g_deskBackdrop == 2 ? fluent::Backdrop::Solid : fluent::Backdrop::Glass;
     return m;
 }
@@ -1088,7 +1113,7 @@ void EnsureDesktopWidget() {
 }
 
 void RefreshFlyout() {
-    if (flyout::Visible()) flyout::Update(BuildFlyoutModel());
+    if (flyout::Visible()) flyout::Update(BuildFlyoutModel(flyout::Expanded()));
     if (flyout::WidgetVisible()) flyout::UpdateWidget(BuildDeskModel(), DeskOptions());
     settings_window::Refresh();
 }

@@ -23,15 +23,35 @@ struct Labels {
     std::wstring summary, emptyTitle, emptyBody;
     std::wstring headset, mouse, keyboard, phone, gamepad;  // names under the levels on the desk
 };
+// One row of the controls shown under the desk for the device the user opened.
+struct Control {
+    enum class Kind { Header, Toggle, Slider, Choice, Action, Note };
+    Kind kind = Kind::Note;
+    int id = 0;
+    std::wstring label;
+    std::wstring text;           // a slider's value as shown; a note's text
+    wchar_t glyph = 0;
+    bool on = false;             // Toggle
+    float value = 0, min = 0, max = 1, step = 0;  // Slider
+    std::vector<std::wstring> options;           // Choice
+    int selected = -1;
+    bool enabled = true;
+};
+
 struct Model {
+    // The device whose controls are shown (empty: none) and those controls.
+    std::wstring expanded;
+    std::vector<Control> controls;
     std::vector<Device> devices;  // in the user's order
     Labels text;
     bool light = false;           // follows the taskbar theme
     fluent::Backdrop backdrop = fluent::Backdrop::Mica;
 };
-enum class Command { Refresh, Settings, History, DesktopSettings };
-// `key` is the clicked device (Command::History).
-using Handler = std::function<void(Command cmd, const std::wstring& key)>;
+// Expand: a device was opened or closed (send controls for Expanded() with Update). Control: a control was
+// changed (`id`, `value`: toggle 0/1, slider value, option index). Preview: a slider is being dragged.
+enum class Command { Refresh, Settings, History, DesktopSettings, Expand, Control, Preview };
+// `key` is the device concerned.
+using Handler = std::function<void(Command cmd, const std::wstring& key, int id, float value)>;
 
 // Shows the panel next to `anchor` (the clicked strip or the cursor), on that monitor.
 // Returns false where the backdrop is not available (before Windows 11 22H2).
@@ -39,6 +59,8 @@ bool Show(HINSTANCE inst, const RECT& anchor, const Model& model, Handler handle
 void Update(const Model& model);  // new readings or settings while it is open
 void Hide();
 bool Visible();
+std::wstring Expanded();        // the device whose controls the panel shows
+std::wstring WidgetExpanded();  // the same for the desktop widget
 // True for a short moment after the panel closed because it lost focus: a click on the strip that
 // caused it should not reopen it.
 bool JustClosed();

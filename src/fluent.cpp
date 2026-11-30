@@ -443,6 +443,26 @@ float ComboWidth(Painter& p, const std::wstring& longest) {
     return std::max(120.f, std::ceil(p.TextWidth(longest, kBody, DWRITE_FONT_WEIGHT_NORMAL)) + 11 + 40);
 }
 
+void Slider(Painter& p, const Palette& c, D2D1_RECT_F r, float fraction, Look look) {
+    fraction = std::clamp(fraction, 0.f, 1.f);
+    float cy = (r.top + r.bottom) / 2, left = r.left + 10, right = r.right - 10, x = left + (right - left) * fraction;
+    p.Fill({ left, cy - 2, right, cy + 2 }, 2, c.controlStrongStroke);
+    p.Fill({ left, cy - 2, x, cy + 2 }, 2, c.accent);
+    p.Circle(x, cy, 10, c.popup);
+    p.Circle(x, cy, look == Look::Press ? 5.f : look == Look::Hover ? 7.f : 6.f, c.accent);
+}
+
+void Segment(Painter& p, const Palette& c, D2D1_RECT_F r, const std::wstring& label, bool selected, Look look) {
+    if (selected) {
+        p.Fill(r, 4, look == Look::Press ? c.accentPressed : look == Look::Hover ? c.accentHover : c.accent);
+        p.Text(label, kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, r, c.onAccent, 1);
+        return;
+    }
+    p.Fill(r, 4, look == Look::Press ? c.controlPressed : look == Look::Hover ? c.controlHover : c.control);
+    p.Stroke(r, 4, c.controlStroke);
+    p.Text(label, kCaption, DWRITE_FONT_WEIGHT_NORMAL, r, c.text, 1);
+}
+
 void IconButton(Painter& p, const Palette& c, D2D1_RECT_F r, wchar_t g, float glyphSize, Look look, float rotation) {
     if (look == Look::Hover || look == Look::Press) p.Fill(r, 4, look == Look::Press ? c.subtlePressed : c.subtleHover);
     p.Glyph(g, glyphSize, r, c.text, rotation);

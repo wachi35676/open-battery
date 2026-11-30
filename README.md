@@ -46,7 +46,9 @@ a leader line to its level.
   wired keyboard is drawn without a level.
 - A charging device has a cable plugged in, with a soft pulse of your accent colour running along it; a low one is shown
   in red.
-- Click a device (or its label) to open its battery history. Devices that have no place on the desk are listed under it.
+- Click a device (or its label) to open its controls under the desk, with its battery history. Devices that have no place on
+  the desk are listed under it. A headset has microphone mute and level, headphone mute and volume: these are Windows' own
+  audio controls, so muting the microphone silences it for every app.
 - The footer has the summary, *Refresh* and *Settings*. Esc or a click elsewhere closes the panel.
 - *Panel background* in settings picks Mica, Acrylic, or Clear glass, which is more see-through.
 
@@ -61,7 +63,7 @@ in **Settings → Desktop**.
   restarts and if its monitor is unplugged (it then goes to the second monitor, or the corner of the only one).
 - **Fixed sizes:** *Small*, *Medium*, *Large*, *Extra large* and *Huge* are 75%, 100%, 125%, 150% and 200% of the panel.
   The whole picture scales with the window, so it fits every size exactly.
-- **Click a device** for its battery history, or use *Refresh* and *Settings* in the footer. A right click on the widget opens its
+- **Click a device** for its controls, or use *Refresh* and *Settings* in the footer. A right click on the widget opens its
   settings page. *Lock position* stops it being dragged; *Keep on top* puts it above other windows, otherwise it is an
   ordinary window that stays where it is. *Reset position* moves it back to the second monitor.
 - **Same look, same theme:** it follows light and dark mode live, and the charging cables pulse as in the panel.

@@ -81,11 +81,13 @@ Materials SceneColors(bool light) {
 
 int g_stage = 99;  // build stage (WB_FLYOUT_STAGE): 0 backdrop, 1 desk, 2 devices, 3 labels, 4 footer, 5 animation
 
-enum class HitKind { Settings, Refresh, Device };
+enum class HitKind { Settings, Refresh, Device, Close, Toggle, Slider, Choice, Action };
 struct Hit {
     D2D1_RECT_F r;
     HitKind kind;
     std::wstring key;
+    int id = 0;      // control id
+    int index = 0;   // option index
 };
 
 // The two parts of the desk are kept as layers and drawn again only when what they show changes (new
@@ -117,6 +119,11 @@ struct View {
     Scene scene;
     unsigned modelStamp = 0;  // goes up with every new model
     flyout::WidgetOptions opts;  // the desktop widget's settings
+    std::wstring expanded;       // device whose controls are open
+    int dragging = 0;            // id of the slider being dragged
+    D2D1_RECT_F dragRect{};
+    bool restorePosition = false;  // the widget moved to make room; go back when it closes
+    POINT beforeExpand{};
     bool placed = false, placing = false;
 };
 View gPopup, gWidget;
@@ -170,11 +177,13 @@ Placement Place() {
 
 size_t RowCount(const Placement& p) { return std::min(p.rest.size(), kMaxRows); }
 
+float ControlsHeight();
+
 float ContentHeight() {
     Placement p = Place();
     float h = kTopLabels + kScene + kBottomLabels;
     if (RowCount(p)) h += 8 + RowCount(p) * kRowH + 8;
-    return h + kFooterH;
+    return h + ControlsHeight() + kFooterH;
 }
 
 // ---- drawing the desk -------------------------------------------------------------------------
@@ -897,6 +906,129 @@ void DrawLabel(const fluent::Palette& c, const flyout::Device& d, const Anchor& 
     cv->paint.alpha = keep;
 }
 
+// ---- the controls of the opened device ---------------------------------------------------------
+
+constexpr float kCardPad = 12, kCardInset = 12, kHeadH = 40;
+
+bool ControlsShown() { return !cv->expanded.empty() && cv->model.expanded == cv->expanded; }
+
+float ControlHeight(const flyout::Control& k) {
+    using K = flyout::Control::Kind;
+    switch (k.kind) {
+        case K::Header: return 28;
+        case K::Toggle: return 40;
+        case K::Slider: return 54;
+        case K::Choice: return k.label.empty() ? 40.f : 62.f;
+        case K::Action: return 36;
+        default: return 36;
+    }
+}
+
+float ControlsHeight() {
+    if (!ControlsShown()) return 0;
+    float h = kHeadH + kCardPad / 2;
+    for (const auto& k : cv->model.controls) h += ControlHeight(k);
+    return 8 + h + 8;
+}
+
+void DrawControls(const fluent::Palette& c, float top) {
+    using K = flyout::Control::Kind;
+    const flyout::Device* dev = nullptr;
+    for (const auto& d : cv->model.devices)
+        if (d.key == cv->expanded) dev = &d;
+    if (!dev) return;
+    float x0 = kCardInset, x1 = kWidth - kCardInset, y = top + 8;
+    float h = ControlsHeight() - 16;
+    D2D1_RECT_F card{ x0, y, x1, y + h };
+    cv->paint.Fill(card, 8, c.card);
+    cv->paint.Stroke(card, 8, c.cardStroke);
+    float l = x0 + kCardPad, r = x1 - kCardPad;
+
+    // Header: the device and a button to close its controls.
+    cv->paint.Glyph(fluent::DeviceGlyph(dev->kind, dev->bluetooth), 16, { l - 2, y + 8, l + 22, y + 32 }, c.text);
+    cv->paint.Text(dev->name, fluent::kBody, DWRITE_FONT_WEIGHT_SEMI_BOLD, { l + 28, y + 10, r - 36, y + 30 }, c.text);
+    D2D1_RECT_F close{ r - 28, y + 6, r + 4, y + 36 };
+    fluent::IconButton(cv->paint, c, close, fluent::glyph::ChevronUp, 12, LookOf(close));
+    cv->hits.push_back({ close, HitKind::Close, cv->expanded });
+    y += kHeadH;
+    cv->paint.Rect({ x0, y - 1, x1, y }, c.divider);
+
+    for (const auto& k : cv->model.controls) {
+        float hh = ControlHeight(k);
+        D2D1_RECT_F row{ x0 + 4, y, x1 - 4, y + hh };
+        float cy = y + hh / 2;
+        float keep = cv->paint.alpha;
+        if (!k.enabled) cv->paint.alpha *= .45f;
+        switch (k.kind) {
+            case K::Header:
+                cv->paint.Text(k.label, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { l, y + 6, r, y + hh }, c.textSecondary);
+                break;
+            case K::Toggle: {
+                Look look = k.enabled ? LookOf(row) : Look::Disabled;
+                if (look == Look::Hover) cv->paint.Fill(row, 4, c.subtleHover);
+                if (k.glyph) cv->paint.Glyph(k.glyph, 16, { l - 2, cy - 12, l + 22, cy + 12 }, c.text);
+                cv->paint.Text(k.label, fluent::kBody, DWRITE_FONT_WEIGHT_NORMAL, { l + (k.glyph ? 30 : 0), cy - 10, r - 48, cy + 10 }, c.text);
+                fluent::ToggleSwitch(cv->paint, c, r, cy, k.on, look);
+                if (k.enabled) cv->hits.push_back({ row, HitKind::Toggle, cv->expanded, k.id, k.on ? 0 : 1 });
+                break;
+            }
+            case K::Slider: {
+                cv->paint.Text(k.label, fluent::kBody, DWRITE_FONT_WEIGHT_NORMAL, { l, y + 4, r - 60, y + 24 }, c.text);
+                cv->paint.Text(k.text, fluent::kCaption, DWRITE_FONT_WEIGHT_NORMAL, { r - 90, y + 5, r, y + 23 }, c.textSecondary, 2);
+                D2D1_RECT_F track{ l - 10, y + 24, r + 10, y + 50 };
+                float f = k.max > k.min ? (k.value - k.min) / (k.max - k.min) : 0;
+                fluent::Slider(cv->paint, c, track, f, cv->dragging == k.id ? Look::Press : LookOf(track));
+                if (k.enabled) cv->hits.push_back({ track, HitKind::Slider, cv->expanded, k.id });
+                break;
+            }
+            case K::Choice: {
+                float oy = y + 4;
+                if (!k.label.empty()) {
+                    cv->paint.Text(k.label, fluent::kBody, DWRITE_FONT_WEIGHT_NORMAL, { l, y + 4, r, y + 24 }, c.text);
+                    oy = y + 26;
+                }
+                size_t n = k.options.size();
+                float gap = 4, w = n ? (r - l - gap * (n - 1)) / n : 0;
+                for (size_t i = 0; i < n; i++) {
+                    D2D1_RECT_F seg{ l + i * (w + gap), oy, l + i * (w + gap) + w, oy + 30 };
+                    fluent::Segment(cv->paint, c, seg, k.options[i], (int)i == k.selected, LookOf(seg));
+                    if (k.enabled) cv->hits.push_back({ seg, HitKind::Choice, cv->expanded, k.id, (int)i });
+                }
+                break;
+            }
+            case K::Action: {
+                Look look = LookOf(row);
+                if (look != Look::Rest) cv->paint.Fill(row, 4, look == Look::Press ? c.subtlePressed : c.subtleHover);
+                if (k.glyph) cv->paint.Glyph(k.glyph, 14, { l - 2, cy - 12, l + 20, cy + 12 }, c.text);
+                cv->paint.Text(k.label, fluent::kBody, DWRITE_FONT_WEIGHT_NORMAL, { l + (k.glyph ? 30 : 0), cy - 10, r - 24, cy + 10 }, c.text);
+                cv->paint.Glyph(fluent::glyph::ChevronRight, 12, { r - 16, cy - 10, r + 4, cy + 10 }, c.textSecondary);
+                if (k.enabled) cv->hits.push_back({ row, HitKind::Action, cv->expanded, k.id });
+                break;
+            }
+            default:
+                cv->paint.Text(k.text, fluent::kCaption, DWRITE_FONT_WEIGHT_NORMAL, { l, y, r, y + hh }, c.textSecondary, 0, true);
+                break;
+        }
+        cv->paint.alpha = keep;
+        y += hh;
+    }
+}
+
+flyout::Control* FindControl(int id) {
+    for (auto& k : cv->model.controls)
+        if (k.id == id) return &k;
+    return nullptr;
+}
+
+// The slider value under the mouse, snapped to its step.
+float SliderValue(const flyout::Control& k, float mouseX) {
+    float left = cv->dragRect.left + 10, right = cv->dragRect.right - 10;
+    float f = right > left ? std::clamp((mouseX / cv->paint.scale - left) / (right - left), 0.f, 1.f) : 0;
+    float v = k.min + f * (k.max - k.min);
+    if (k.step > 0) v = k.min + std::round((v - k.min) / k.step) * k.step;
+    return std::clamp(v, k.min, k.max);
+}
+
 void DrawRow(const fluent::Palette& c, const flyout::Device& d, D2D1_RECT_F r) {
     cv->hits.push_back({ r, HitKind::Device, d.key });
     Look look = LookOf(r);
@@ -959,7 +1091,9 @@ void Draw() {
         y += 8;
         for (size_t i = 0; i < RowCount(pl); i++)
             DrawRow(c, cv->model.devices[pl.rest[i]], { kPadX - 8, y + i * kRowH, kWidth - kPadX + 8, y + (i + 1) * kRowH });
+        y += RowCount(pl) * kRowH + 8;
     }
+    if (g_stage >= 3 && ControlsShown()) DrawControls(c, y);
 
     if (g_stage >= 4) {
         cv->paint.Rect({ 0, body, kWidth, body + 1 }, c.divider);
@@ -1083,7 +1217,11 @@ void PlaceWidget() {
     float userScale = kWidgetScales[std::clamp(v.opts.size, 0, flyout::kWidgetSizes - 1)];
     bool fresh = !v.opts.hasPosition;
     int x = v.opts.x, y = v.opts.y;
-    if (!fresh && v.placed) {  // already on screen: grow or shrink in place
+    if (!fresh && v.placed && v.restorePosition && v.expanded.empty()) {  // controls closed: back to where it was
+        x = v.beforeExpand.x;
+        y = v.beforeExpand.y;
+        v.restorePosition = false;
+    } else if (!fresh && v.placed) {  // already on screen: grow or shrink in place
         RECT r;
         GetWindowRect(v.wnd, &r);
         x = r.left;
@@ -1117,17 +1255,44 @@ void PlaceWidget() {
     if (fresh && v.opts.moved) v.opts.moved(x, y);
 }
 
-void Activate(const Hit& hit) {
+void Notify(flyout::Command cmd, const std::wstring& key, int id = 0, float value = 0) {
     flyout::Handler handler = cv->handler;
+    if (handler) handler(cmd, key, id, value);
+}
+
+// Opens or closes the controls of a device. The widget remembers where it was, since growing may move it.
+void Expand(const std::wstring& key) {
+    std::wstring next = cv->expanded == key ? L"" : key;
+    if (cv->widget && cv->expanded.empty() && !next.empty()) {
+        RECT r;
+        GetWindowRect(cv->wnd, &r);
+        cv->beforeExpand = { r.left, r.top };
+        cv->restorePosition = true;
+    }
+    cv->expanded = next;
+    cv->dragging = 0;
+    Notify(flyout::Command::Expand, next);
+}
+
+void Activate(const Hit& hit) {
     bool widget = cv->widget;
     switch (hit.kind) {
-        case HitKind::Settings: if (!widget) flyout::Hide(); if (handler) handler(flyout::Command::Settings, L""); break;
-        case HitKind::Device: if (!widget) flyout::Hide(); if (handler) handler(flyout::Command::History, hit.key); break;
+        case HitKind::Settings: if (!widget) flyout::Hide(); Notify(flyout::Command::Settings, L""); break;
+        case HitKind::Device: Expand(hit.key); break;
+        case HitKind::Close: Expand(cv->expanded); break;
         case HitKind::Refresh:
             cv->spinAt = GetTickCount64();
             StartTimer();
-            if (handler) handler(flyout::Command::Refresh, L"");
+            Notify(flyout::Command::Refresh, L"");
             break;
+        case HitKind::Toggle:
+        case HitKind::Choice:
+            Notify(flyout::Command::Control, hit.key, hit.id, (float)hit.index);
+            break;
+        case HitKind::Action:
+            Notify(flyout::Command::Control, hit.key, hit.id, 0);
+            break;
+        case HitKind::Slider: break;  // handled while dragging
     }
     if (cv->wnd) InvalidateRect(cv->wnd, nullptr, FALSE);
 }
@@ -1186,6 +1351,7 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_EXITSIZEMOVE:
+            cv->restorePosition = false;
             if (cv->widget && cv->opts.moved) {
                 RECT r;
                 GetWindowRect(h, &r);
@@ -1195,12 +1361,21 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_NCRBUTTONUP:
         case WM_RBUTTONUP:
             if (cv->widget) {
-                if (cv->handler) cv->handler(flyout::Command::DesktopSettings, L"");
+                if (cv->handler) cv->handler(flyout::Command::DesktopSettings, L"", 0, 0);
                 return 0;
             }
             break;
         case WM_MOUSEMOVE: {
             cv->mouse = { (short)LOWORD(lp), (short)HIWORD(lp) };
+            if (cv->dragging) {
+                if (flyout::Control* k = FindControl(cv->dragging)) {
+                    float v = SliderValue(*k, (float)cv->mouse.x);
+                    if (v != k->value) {
+                        k->value = v;
+                        Notify(flyout::Command::Preview, cv->expanded, k->id, v);
+                    }
+                }
+            }
             TRACKMOUSEEVENT t{ sizeof(t), TME_LEAVE, h, 0 };
             TrackMouseEvent(&t);
             InvalidateRect(h, nullptr, FALSE);
@@ -1215,16 +1390,32 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             cv->down = true;
             cv->pressed = HitAt({ (short)LOWORD(lp), (short)HIWORD(lp) });
             SetCapture(h);
+            if (cv->pressed >= 0 && cv->hits[cv->pressed].kind == HitKind::Slider) {
+                cv->dragging = cv->hits[cv->pressed].id;
+                cv->dragRect = cv->hits[cv->pressed].r;
+                if (flyout::Control* k = FindControl(cv->dragging)) {
+                    k->value = SliderValue(*k, (float)(short)LOWORD(lp));
+                    Notify(flyout::Command::Preview, cv->expanded, k->id, k->value);
+                }
+            }
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         case WM_LBUTTONUP: {
             ReleaseCapture();
             cv->down = false;
+            if (cv->dragging) {  // the slider's final value
+                if (flyout::Control* k = FindControl(cv->dragging)) Notify(flyout::Command::Control, cv->expanded, k->id, k->value);
+                cv->dragging = 0;
+                cv->pressed = -1;
+                InvalidateRect(h, nullptr, FALSE);
+                return 0;
+            }
             int hit = HitAt({ (short)LOWORD(lp), (short)HIWORD(lp) });
             int pressed = cv->pressed;
             cv->pressed = -1;
             if (hit >= 0 && pressed >= 0 && pressed < (int)cv->hits.size() && cv->hits[hit].kind == cv->hits[pressed].kind &&
-                cv->hits[hit].key == cv->hits[pressed].key) {
+                cv->hits[hit].key == cv->hits[pressed].key && cv->hits[hit].id == cv->hits[pressed].id &&
+                cv->hits[hit].index == cv->hits[pressed].index) {
                 Hit copy = cv->hits[hit];
                 Activate(copy);
             } else {
@@ -1266,6 +1457,17 @@ bool Init(HINSTANCE inst) {
     return true;
 }
 
+// A newer model, keeping the value of a slider the user is dragging.
+void TakeModel(const flyout::Model& model) {
+    float dragged = 0;
+    flyout::Control* k = cv->dragging ? FindControl(cv->dragging) : nullptr;
+    if (k) dragged = k->value;
+    cv->model = model;
+    if (k)
+        if (flyout::Control* now = FindControl(cv->dragging)) now->value = dragged;
+    cv->modelStamp++;
+}
+
 void HideView() {
     if (!cv->wnd) return;
     if (cv->timer) {
@@ -1291,6 +1493,8 @@ bool Show(HINSTANCE inst, const RECT& anchor, const Model& model, Handler handle
     cv->modelStamp++;
     cv->handler = std::move(handler);
     cv->anchor = anchor;
+    cv->expanded.clear();
+    cv->dragging = 0;
     cv->motion = fluent::AnimationsEnabled();
     cv->mouse = { -1, -1 };
     cv->down = false;
@@ -1314,8 +1518,7 @@ void Update(const Model& model) {
     Scope scope(&gPopup);
     if (!cv->wnd || !IsWindowVisible(cv->wnd)) return;
     bool theme = model.light != cv->model.light || model.backdrop != cv->model.backdrop;
-    cv->model = model;
-    cv->modelStamp++;
+    TakeModel(model);
     if (theme) ApplyBackdrop();
     PlaceWindow();  // the list under the desk may have grown or shrunk
     SyncChargeTimer();
@@ -1331,6 +1534,9 @@ bool Visible() {
     Scope scope(&gPopup);
     return cv->wnd && IsWindowVisible(cv->wnd);
 }
+
+std::wstring Expanded() { return gPopup.expanded; }
+std::wstring WidgetExpanded() { return gWidget.expanded; }
 
 bool JustClosed() {
     Scope scope(&gPopup);
@@ -1366,8 +1572,7 @@ void UpdateWidget(const Model& model, const WidgetOptions& options) {
     Scope scope(&gWidget);
     if (!cv->wnd || !IsWindowVisible(cv->wnd)) return;
     bool theme = model.light != cv->model.light || model.backdrop != cv->model.backdrop;
-    cv->model = model;
-    cv->modelStamp++;
+    TakeModel(model);
     cv->opts = options;
     cv->motion = fluent::AnimationsEnabled();
     if (theme) ApplyBackdrop();

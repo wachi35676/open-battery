@@ -94,7 +94,11 @@ enum class Look { Rest, Hover, Press, Disabled };
 void ToggleSwitch(Painter& p, const Palette& c, float right, float cy, bool on, Look look);  // 40 x 20, right-aligned
 void Button(Painter& p, const Palette& c, D2D1_RECT_F r, const std::wstring& label, Look look, bool accent = false);
 void ComboBox(Painter& p, const Palette& c, D2D1_RECT_F r, const std::wstring& value, Look look);
-float ComboWidth(Painter& p, const std::wstring& longest);  // fits the longest option, 120 at least
+float ComboWidth(Painter& p, const std::wstring& longest);
+// WinUI slider: a 4 px track filled up to `fraction`, with a ringed thumb; `r` is the whole touch area.
+void Slider(Painter& p, const Palette& c, D2D1_RECT_F r, float fraction, Look look);
+// One option of a segmented row, accent filled when selected.
+void Segment(Painter& p, const Palette& c, D2D1_RECT_F r, const std::wstring& label, bool selected, Look look);  // fits the longest option, 120 at least
 void IconButton(Painter& p, const Palette& c, D2D1_RECT_F r, wchar_t g, float glyphSize, Look look, float rotation = 0);
 
 // Window backdrops. Mica and Acrylic are the system materials (their opacity is fixed by Windows);

@@ -25,8 +25,10 @@ struct Labels {
 };
 // One block of the controls shown under the desk for the device the user opened. What the fields mean by kind:
 //   Tabs     options, selected
-//   Buttons  the mouse's two main buttons as tiles: options (names), details (a line under each), selected
-//   Ramp     rising bars for min..max: label, value, text; options[0] (if any) is an "off" tile, value < min
+//   MouseSides  the two main buttons as tiles: options (their names), text (the word for off), clicks (each
+//              button's actuation, rapid trigger and haptics), selected
+//   MouseDial  one setting of a button, drawn by mouse_art: art (0 actuation, 1 rapid trigger, 2 haptics),
+//              label, text (the word for off), value (0 = off), min, max
 //   Track    label, options, selected
 //   Stepper  - value +: text (the big value), label (under it), value, min, max, step
 //   Level    a mute button and a level slider: label, text, glyph, on (muted), toggle (the button's id), value
@@ -34,7 +36,7 @@ struct Labels {
 //   Note     text
 //   Space    value: its height
 struct Control {
-    enum class Kind { Tabs, Buttons, Ramp, Track, Stepper, Level, Action, Note, Space };
+    enum class Kind { Tabs, MouseSides, MouseDial, Track, Stepper, Level, Action, Note, Space };
     Kind kind = Kind::Note;
     int id = 0;
     int toggle = 0;
@@ -44,7 +46,9 @@ struct Control {
     wchar_t glyph = 0;
     bool on = false;
     float value = 0, min = 0, max = 1, step = 0;
-    std::vector<std::wstring> options, details;
+    std::vector<std::wstring> options;
+    int art = 0;                    // MouseDial
+    int clicks[2][3] = {};          // MouseSides
     int selected = -1;
     bool enabled = true;
 };

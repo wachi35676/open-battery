@@ -1,4 +1,5 @@
 #include "flyout.h"
+#include "mouse_art.h"
 
 #include <algorithm>
 #include <cmath>
@@ -921,8 +922,8 @@ float ControlHeight(const flyout::Control& k) {
     using K = flyout::Control::Kind;
     switch (k.kind) {
         case K::Tabs: return 36 + kCtlGap;
-        case K::Buttons: return 64 + kCtlGap;
-        case K::Ramp: case K::Track: return 56 + kCtlGap;
+        case K::MouseSides: return mouse_art::kSelectorHeight + kCtlGap;
+        case K::MouseDial: case K::Track: return 56 + kCtlGap;
         case K::Stepper: return 56 + kCtlGap;
         case K::Level: return 56 + 8;
         case K::Space: return k.value;
@@ -953,19 +954,6 @@ void Tile(const fluent::Palette& c, D2D1_RECT_F r, float radius, bool selected, 
     }
 }
 
-// A mouse seen from above with one of its two main buttons lit.
-void MouseButtonPicture(const fluent::Palette& c, float x, float y, bool right, bool selected) {
-    D2D1_RECT_F body{ x, y, x + 24, y + 36 };
-    float mid = x + 12, split = y + 16;
-    cv->paint.Clip(right ? D2D1_RECT_F{ mid, y, x + 24, split } : D2D1_RECT_F{ x, y, mid, split });
-    cv->paint.Fill(body, 12, selected ? c.accent : c.textSecondary);
-    cv->paint.Unclip();
-    cv->paint.Stroke(body, 12, c.textSecondary, 1.2f);
-    cv->paint.Line({ x, split }, { x + 24, split }, c.textSecondary, 1.2f);
-    cv->paint.Line({ mid, y }, { mid, split }, c.textSecondary, 1.2f);
-    cv->paint.Fill({ mid - 2, y + 5, mid + 2, y + 12 }, 2, c.textSecondary);
-}
-
 // A segmented track: one option lit.
 void DrawTrack(const fluent::Palette& c, const flyout::Control& k, D2D1_RECT_F r) {
     cv->paint.Fill(r, 8, Groove(c));
@@ -991,32 +979,34 @@ void Heading(const fluent::Palette& c, const std::wstring& label, const std::wst
         cv->paint.Text(value, fluent::kCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD, { r - 90, y, r, y + 18 }, c.text, 2);
 }
 
-// Rising bars, filled up to the value: click one or drag across them. An "off" tile may sit at the end.
-void DrawRamp(const fluent::Palette& c, const flyout::Control& k, float l, float r, float y) {
-    Heading(c, k.label, k.text, l, r, y);
-    constexpr float kOffW = 52, kBarGap = 4;
-    float top = y + 22, base = y + 56;
-    float right = k.options.empty() ? r : r - kOffW - 10;
-    D2D1_RECT_F area{ l, top - 2, right, base + 2 };
-    int n = std::max(1, (int)(k.max - k.min) + 1);
-    float w = (right - l - kBarGap * (n - 1)) / n;
-    bool hot = k.enabled && (cv->dragging == k.id || Inside(area));
-    for (int i = 0; i < n; i++) {
-        float x = l + i * (w + kBarGap), h = n > 1 ? 14 + 20.f * i / (n - 1) : 34;
-        D2D1_RECT_F bar{ x, base - h, x + w, base };
-        bool filled = k.value >= k.min + i;
-        cv->paint.Fill(bar, 3, filled ? c.accent : Groove(c));
-        if (!filled && hot) cv->paint.Fill(bar, 3, c.subtleHover);
-    }
-    if (k.enabled) cv->hits.push_back({ area, HitKind::Drag, cv->expanded, k.id });
-    if (!k.options.empty()) {
-        D2D1_RECT_F off{ r - kOffW, base - 30, r, base };
-        bool sel = k.value < k.min;
-        Tile(c, off, 6, sel, k.enabled ? LookOf(off) : Look::Rest);
-        cv->paint.Text(k.options[0], fluent::kCaption, sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, off,
-                       sel ? c.text : c.textSecondary, 1);
-        if (k.enabled) cv->hits.push_back({ off, HitKind::Select, cv->expanded, k.id, 0 });
-    }
+// The mouse's settings are pictured by mouse_art; this adds what the pointer is over and what can be clicked.
+void DrawMouseSides(const fluent::Palette& c, const flyout::Control& k, D2D1_RECT_F r) {
+    if (k.options.size() < 2) return;
+    float mx = cv->mouse.x / cv->paint.scale, my = cv->mouse.y / cv->paint.scale;
+    auto click = [&k](int i) { return mouse_art::Click{ k.clicks[i][0], k.clicks[i][1], k.clicks[i][2] }; };
+    mouse_art::DrawSelector(cv->paint, c, cv->model.light, r, k.options[0], k.options[1], k.text, click(0), click(1), k.selected,
+                            cv->dragging ? mouse_art::kNone : mouse_art::SelectorAt(r, mx, my), cv->down);
+    float w = (r.right - r.left - 8) / 2;
+    cv->hits.push_back({ { r.left, r.top, r.left + w, r.bottom }, HitKind::Select, cv->expanded, k.id, 0 });
+    cv->hits.push_back({ { r.right - w, r.top, r.right, r.bottom }, HitKind::Select, cv->expanded, k.id, 1 });
+}
+
+void DrawMouseDial(const fluent::Palette& c, const flyout::Control& k, D2D1_RECT_F r) {
+    using Art = mouse_art::Control;
+    Art art = k.art == 1 ? Art::Rapid : k.art == 2 ? Art::Haptics : Art::Actuation;
+    float mx = cv->mouse.x / cv->paint.scale, my = cv->mouse.y / cv->paint.scale;
+    bool dragging = cv->dragging == k.id;
+    int hover = mouse_art::kNone, value = (int)k.value;
+    if (k.enabled && !cv->dragging)
+        hover = art == Art::Rapid ? mouse_art::RapidAt(r, mx, my)
+                : art == Art::Haptics ? mouse_art::HapticsAt(r, mx, my) : mouse_art::ActuationAt(r, mx, my);
+    if (art == Art::Rapid) mouse_art::DrawRapid(cv->paint, c, cv->model.light, r, k.label, k.text, value, hover, dragging);
+    else if (art == Art::Haptics) mouse_art::DrawHaptics(cv->paint, c, cv->model.light, r, k.label, k.text, value, hover, dragging);
+    else mouse_art::DrawActuation(cv->paint, c, cv->model.light, r, k.label, value, hover, dragging);
+    if (!k.enabled) return;
+    cv->hits.push_back({ mouse_art::TrackRect(art, r), HitKind::Drag, cv->expanded, k.id });
+    D2D1_RECT_F off = mouse_art::OffRect(art, r);
+    if (off.right > off.left) cv->hits.push_back({ off, HitKind::Select, cv->expanded, k.id, 0 });
 }
 
 // - value +, in one wide pill.
@@ -1099,22 +1089,8 @@ void DrawControls(const fluent::Palette& c, float top) {
                 }
                 break;
             }
-            case K::Buttons: {
-                float w = (r - l - 8) / 2;
-                for (size_t i = 0; i < k.options.size() && i < 2; i++) {
-                    D2D1_RECT_F tile{ l + i * (w + 8), y, l + i * (w + 8) + w, y + 64 };
-                    bool sel = (int)i == k.selected;
-                    Tile(c, tile, 8, sel, LookOf(tile));
-                    MouseButtonPicture(c, tile.left + 12, y + 14, i == 1, sel);
-                    cv->paint.Text(k.options[i], fluent::kBody, DWRITE_FONT_WEIGHT_SEMI_BOLD, { tile.left + 46, y + 12, tile.right - 2, y + 32 }, c.text);
-                    if (i < k.details.size())
-                        cv->paint.Text(k.details[i], fluent::kCaption, DWRITE_FONT_WEIGHT_NORMAL,
-                                       { tile.left + 46, y + 34, tile.right - 2, y + 52 }, c.textSecondary);
-                    cv->hits.push_back({ tile, HitKind::Select, cv->expanded, k.id, (int)i });
-                }
-                break;
-            }
-            case K::Ramp: DrawRamp(c, k, l, r, y); break;
+            case K::MouseSides: DrawMouseSides(c, k, { l, y, r, y + mouse_art::kSelectorHeight }); break;
+            case K::MouseDial: DrawMouseDial(c, k, { l, y, r, y + mouse_art::kControlHeight }); break;
             case K::Track:
                 Heading(c, k.label, L"", l, r, y);
                 DrawTrack(c, k, { l, y + 22, r, y + 56 });
@@ -1150,7 +1126,7 @@ flyout::Control* FindControl(int id) {
 
 // The value under the mouse of a dragged bar ramp or level slider.
 float SliderValue(const flyout::Control& k, float mouseX) {
-    bool ramp = k.kind == flyout::Control::Kind::Ramp;
+    bool ramp = k.kind == flyout::Control::Kind::MouseDial;
     float inset = ramp ? 0.f : 10.f;
     float left = cv->dragRect.left + inset, right = cv->dragRect.right - inset;
     float f = right > left ? std::clamp((mouseX / cv->paint.scale - left) / (right - left), 0.f, 1.f) : 0;

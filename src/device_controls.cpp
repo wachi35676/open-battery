@@ -79,15 +79,14 @@ Control Options(Kind kind, int id, const std::wstring& label, std::vector<std::w
     return c;
 }
 
-// Bars for 1..max. `off`: the label of the tile that stands for 0 (empty: there is no off).
-Control Ramp(int id, const std::wstring& label, int value, int max, const std::wstring& off) {
-    Control c = Make(Kind::Ramp, id, label);
+// One picture-dial of a button. `art`: 0 actuation point (1..max), 1 rapid trigger, 2 haptics (0 is off).
+Control Dial(int id, int art, const std::wstring& label, int value, int max, const std::wstring& off) {
+    Control c = Make(Kind::MouseDial, id, label);
+    c.art = art;
+    c.text = off;
     c.value = (float)value;
     c.min = 1;
     c.max = (float)max;
-    if (!off.empty()) c.options = { off };
-    c.format = [off](float v) { return v < 1 ? off : std::to_wstring((int)v); };
-    c.text = c.format(c.value);
     return c;
 }
 
@@ -110,17 +109,19 @@ void Mouse(std::vector<Control>& out, const DeviceStatus& device) {
     size_t first = out.size();
     std::wstring off = T(L"Off");
     if (g_tab == 0) {
-        auto line = [&off](const mouse::Click& c) {  // actuation / rapid trigger / haptics
-            return std::to_wstring(c.actuation) + L"  \u00B7  " + (c.rapidOn ? std::to_wstring(c.rapidLevel) : off) + L"  \u00B7  " +
-                   (c.haptics ? std::to_wstring(c.haptics) : off);
-        };
-        Control sides = Options(Kind::Buttons, kMouseSide, L"", { T(L"Left click"), T(L"Right click") }, g_side);
-        sides.details = { line(m.left), line(m.right) };
+        Control sides = Options(Kind::MouseSides, kMouseSide, L"", { T(L"Left click"), T(L"Right click") }, g_side);
+        sides.text = off;
+        const mouse::Click* both[2] = { &m.left, &m.right };
+        for (int i = 0; i < 2; i++) {
+            sides.clicks[i][0] = both[i]->actuation;
+            sides.clicks[i][1] = both[i]->rapidOn ? both[i]->rapidLevel : 0;
+            sides.clicks[i][2] = both[i]->haptics;
+        }
         out.push_back(sides);
-        const mouse::Click& c = g_side ? m.right : m.left;
-        out.push_back(Ramp(Id(g_side ? Setting::RightActuation : Setting::LeftActuation), T(L"Actuation point"), c.actuation, 10, L""));
-        out.push_back(Ramp(Id(g_side ? Setting::RightRapid : Setting::LeftRapid), T(L"Rapid trigger"), c.rapidOn ? c.rapidLevel : 0, 5, off));
-        out.push_back(Ramp(Id(g_side ? Setting::RightHaptics : Setting::LeftHaptics), T(L"Click haptics"), c.haptics, 5, off));
+        const mouse::Click& c = *both[g_side];
+        out.push_back(Dial(Id(g_side ? Setting::RightActuation : Setting::LeftActuation), 0, T(L"Actuation point"), c.actuation, 10, off));
+        out.push_back(Dial(Id(g_side ? Setting::RightRapid : Setting::LeftRapid), 1, T(L"Rapid trigger"), c.rapidOn ? c.rapidLevel : 0, 5, off));
+        out.push_back(Dial(Id(g_side ? Setting::RightHaptics : Setting::LeftHaptics), 2, T(L"Click haptics"), c.haptics, 5, off));
     } else {
         Control dpi = Make(Kind::Stepper, Id(Setting::Dpi), L"DPI");
         dpi.value = (float)m.dpi;

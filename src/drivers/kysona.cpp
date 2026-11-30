@@ -23,6 +23,11 @@ namespace {
 // Redragon uses Compx's own ids, and its receiver only calls itself "2.4G Wireless Receiver".
 bool IsRedragon(USHORT vid, USHORT pid) { return vid == 0x3554 && (pid == 0xF55D || pid == 0xF5D5 || pid == 0xF55E); }
 
+// Redragon King Pro 4K: 4K receiver 3554:F54F ("2.4G Wireless Receiver"), USB cable 3554:F54D
+// ("3-Mode Mouse"); both tested. While the mouse sleeps (or runs on the cable) the receiver answers
+// the status query with "offline" and the battery query not at all.
+bool IsKingPro(USHORT vid, USHORT pid) { return vid == 0x3554 && (pid == 0xF54F || pid == 0xF54D); }
+
 bool IsVxeR1(USHORT vid, USHORT pid) {
     return vid == 0x3554 &&
            (pid == 0xF58A || pid == 0xF58C || pid == 0xF58E || pid == 0xF58F || pid == 0xF505 || pid == 0xF506);
@@ -34,6 +39,7 @@ USHORT KeyPid(USHORT vid, USHORT pid) {
     if (vid == 0x3554 && pid == 0xF58C) return 0xF58A;
     if (vid == 0x3554 && pid == 0xF58F) return 0xF58E;
     if (vid == 0x3554 && pid == 0xF506) return 0xF505;
+    if (vid == 0x3554 && pid == 0xF54D) return 0xF54F;  // King Pro 4K cable -> its receiver
     return pid;
 }
 
@@ -45,7 +51,7 @@ bool IsHecateMouse(USHORT pid) { return pid == 0xD3FA || pid == 0xD3FB || pid ==
 bool IsCable(USHORT vid, USHORT pid) {
     bool hecate_cable = vid == 0x35BB && (pid == 0xD3FA || pid == 0xD3FC || pid == 0xD3FD);
     return (vid == 0x33E4 && GWolvesIsCable(pid)) || hecate_cable ||
-           (vid == 0x3554 && (pid == 0xF55E || pid == 0xF58C || pid == 0xF58F || pid == 0xF506));
+           (vid == 0x3554 && (pid == 0xF55E || pid == 0xF58C || pid == 0xF58F || pid == 0xF506 || pid == 0xF54D));
 }
 
 BYTE Checksum(const BYTE* b) {
@@ -73,6 +79,7 @@ bool Query(HidDev& d, BYTE cmd, std::vector<BYTE>& r) {
 std::wstring CleanName(std::wstring n, USHORT vid, USHORT pid) {
     if (vid == 0x33E4) return GWolvesModelName(pid);
     if (IsRedragon(vid, pid)) return L"Redragon wireless mouse";  // shared by several models
+    if (IsKingPro(vid, pid)) return L"Redragon King Pro 4K";
     if (IsVxeR1(vid, pid)) return L"VXE Dragonfly R1";  // the receivers call themselves "VXE NordicMouse 1K Dongle" etc.
     for (const wchar_t* suffix : { L" Dongle", L" Receiver", L" 2.4G", L" Wireless Receiver" }) {
         size_t l = wcslen(suffix);
@@ -88,6 +95,7 @@ std::wstring CleanName(std::wstring n, USHORT vid, USHORT pid) {
 
 void PollKysona(PollContext& ctx) {
     std::vector<std::wstring> seenNames;
+    std::vector<DeviceStatus> sleeping;  // receivers whose mouse is asleep (added last, see below)
     for (USHORT vendor : { (USHORT)0x3554, (USHORT)0x373B, (USHORT)0x3770, (USHORT)0x33E4, (USHORT)0x3710, (USHORT)0x35BB }) {
         for (auto [vid, pid] : ctx.Products(vendor)) {
             // ATK N9 Pro / N9 Ultra headsets speak a serial protocol (atk_serial.cpp) and the ATK 8K Nano
@@ -131,16 +139,25 @@ void PollKysona(PollContext& ctx) {
                     s.asleep = true;  // the receiver says online but the mouse did not answer: keep the last value
                 }
                 if (!answered) continue;
-                if (!s.connected) {
-                    ctx.Claim(vid, pid);
-                    break;
-                }
                 s.key = L"kysona:" + Hex4(vid) + L":" + Hex4(KeyPid(vid, pid));
                 s.name = CleanName(HidProduct(*c), vid, pid);
                 s.kind = KindFromCollections(ctx.colls, vid, pid);
                 if (s.kind == DeviceKind::Other) s.kind = DeviceKind::Mouse;
                 s.via = IsCable(vid, pid) ? L"USB cable" : L"2.4 GHz receiver";
                 s.graceSec = 1800;
+                if (!s.connected) {
+                    ctx.Claim(vid, pid);
+                    // The King Pro 4K receiver says "offline" whenever the mouse sleeps, which hid it
+                    // until it was moved again. Show it as asleep (last value, dimmed) instead, unless
+                    // the same mouse is answering over its cable in this poll.
+                    if (IsKingPro(vid, pid)) {
+                        s.connected = true;
+                        s.asleep = true;
+                        s.vid = vid;
+                        sleeping.push_back(s);
+                    }
+                    break;
+                }
                 // A mouse plugged in for charging can show up twice (cable + dongle); keep one.
                 bool dup = false;
                 for (auto& n : seenNames) dup |= n == s.name;
@@ -155,5 +172,10 @@ void PollKysona(PollContext& ctx) {
                 break;
             }
         }
+    }
+    for (const auto& s : sleeping) {
+        bool live = false;
+        for (const auto& o : ctx.out) live |= o.key == s.key;
+        if (!live) ctx.out.push_back(s);
     }
 }

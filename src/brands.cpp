@@ -48,7 +48,7 @@ bool HasWord(const std::wstring& n, const std::wstring& w) {
 struct KeyRule { const wchar_t* prefix; Accent a; };
 const KeyRule kKeys[] = {
     { L"razer:", Accent::Razer }, { L"blackshark:", Accent::Razer }, { L"barracuda:", Accent::Razer },
-    { L"logi:", Accent::Logitech }, { L"g435:", Accent::Logitech },
+    { L"logi:", Accent::Logitech },
     { L"steelseries:", Accent::SteelSeries },
     { L"corsair:", Accent::Corsair },
     { L"hyperx:", Accent::HyperX },

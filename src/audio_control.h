@@ -11,7 +11,7 @@ struct Endpoint {
     bool muted = false;
     float volume = 0;   // 0..1, the Windows volume slider
     bool isDefault = false;
-    std::wstring name;  // "Microphone (G435 Wireless Gaming Headset)"
+    std::wstring name;  // "Microphone (BlackShark V3)"
 };
 
 struct Headset {
@@ -19,7 +19,7 @@ struct Headset {
     bool any() const { return speakers.found || microphone.found; }
 };
 
-// `model` is matched against the endpoint names ("G435"). ModelToken() takes it from a device name.
+// `model` is matched against the endpoint names ("V3"). ModelToken() takes it from a device name.
 Headset Find(const std::wstring& model);
 std::wstring ModelToken(const std::wstring& deviceName);
 

@@ -1044,7 +1044,7 @@ void RefreshFlyout();
 
 void OnFlyoutCommand(flyout::Command cmd, const std::wstring& key, int id, float value) {
     switch (cmd) {
-        case flyout::Command::Refresh: G435RequestRead(); SetEvent(g_refreshEvt); break;
+        case flyout::Command::Refresh: SetEvent(g_refreshEvt); break;
         case flyout::Command::Settings: OpenSettings(); break;
         case flyout::Command::DesktopSettings: OpenSettings(settings_window::Page::Desktop); break;
         case flyout::Command::History: {
@@ -1266,7 +1266,7 @@ void OnSettingsAction(settings_window::Action a, int v, const std::wstring& key)
         case A::DesktopLocked: g_deskLocked = v != 0; SaveDeskSettings(); break;
         case A::DesktopBackground: g_deskBackdrop = std::clamp(v, 0, 2); SaveDeskSettings(); break;
         case A::DesktopReset: g_deskPlaced = false; SaveDeskSettings(); break;
-        case A::Refresh: G435RequestRead(); SetEvent(g_refreshEvt); break;
+        case A::Refresh: SetEvent(g_refreshEvt); break;
         case A::Exit: settings_window::Close(); DestroyWindow(g_hwnd); return;
         case A::OpenProject:
             ShellExecuteW(nullptr, L"open", L"https://github.com/wachi35676/open-battery", nullptr, nullptr, SW_SHOWNORMAL);

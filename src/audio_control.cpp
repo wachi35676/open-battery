@@ -114,7 +114,7 @@ Headset Find(const std::wstring& model) {
     return h;
 }
 
-// "Logitech G435" -> "G435": the last word with a digit, else the last word.
+// "Razer BlackShark V3" -> "V3": the last word with a digit, else the last word.
 std::wstring ModelToken(const std::wstring& deviceName) {
     std::vector<std::wstring> words;
     std::wstring w;

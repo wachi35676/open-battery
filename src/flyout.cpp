@@ -1,4 +1,5 @@
 #include "flyout.h"
+#include "headset_art.h"
 #include "mouse_art.h"
 
 #include <algorithm>
@@ -124,6 +125,7 @@ struct View {
     std::wstring expanded;       // device whose controls are open
     int dragging = 0;            // id of the slider being dragged
     D2D1_RECT_F dragRect{};
+    D2D1_RECT_F eqRect{};        // where the band editor was drawn: its faders map a height to a value
     bool restorePosition = false;  // the widget moved to make room; go back when it closes
     POINT beforeExpand{};
     bool placed = false, placing = false;
@@ -927,6 +929,11 @@ float ControlHeight(const flyout::Control& k) {
         case K::Stepper: return 56 + kCtlGap;
         case K::Level: return 56 + 8;
         case K::Space: return k.value;
+        case K::HeadsetMix: return headset_art::kMixHeight + headset_art::kGap;
+        case K::HeadsetSidetone: return headset_art::kSidetoneHeight + headset_art::kGap;
+        case K::HeadsetChoice: return (k.art == 0 ? headset_art::kChoiceHeight : headset_art::kChoiceTallHeight) + headset_art::kGap;
+        case K::HeadsetEq: return headset_art::kEqHeight;
+        case K::Switch: return headset_art::kSwitchHeight;
         default: return 36;
     }
 }
@@ -1009,6 +1016,59 @@ void DrawMouseDial(const fluent::Palette& c, const flyout::Control& k, D2D1_RECT
     if (off.right > off.left) cv->hits.push_back({ off, HitKind::Select, cv->expanded, k.id, 0 });
 }
 
+// The headset's settings are pictured by headset_art; this adds what the pointer is over and what can be clicked.
+void DrawHeadsetMix(const fluent::Palette& c, const flyout::Control& k, D2D1_RECT_F r) {
+    if (k.options.size() < 3) return;
+    float mx = cv->mouse.x / cv->paint.scale, my = cv->mouse.y / cv->paint.scale;
+    int hover = k.enabled && !cv->dragging ? headset_art::MixAt(r, mx, my) : headset_art::kNone;
+    headset_art::DrawMix(cv->paint, c, cv->model.light, r, k.label, k.options[0], k.options[1], k.options[2], (int)k.value, hover,
+                         cv->dragging == k.id);
+    if (k.enabled) cv->hits.push_back({ headset_art::MixTrackRect(r), HitKind::Drag, cv->expanded, k.id });
+}
+
+void DrawHeadsetSidetone(const fluent::Palette& c, const flyout::Control& k, D2D1_RECT_F r) {
+    float mx = cv->mouse.x / cv->paint.scale, my = cv->mouse.y / cv->paint.scale;
+    int hover = k.enabled && !cv->dragging ? headset_art::SidetoneAt(r, mx, my) : headset_art::kNone;
+    headset_art::DrawSidetone(cv->paint, c, cv->model.light, r, k.label, k.text, (int)k.value, hover, cv->dragging == k.id);
+    if (!k.enabled) return;
+    cv->hits.push_back({ headset_art::SidetoneTrackRect(r), HitKind::Drag, cv->expanded, k.id });
+    cv->hits.push_back({ headset_art::SidetoneOffRect(r), HitKind::Select, cv->expanded, k.id, 0 });
+}
+
+void DrawHeadsetChoice(const fluent::Palette& c, const flyout::Control& k, D2D1_RECT_F r) {
+    using Choice = headset_art::Choice;
+    Choice kind = k.art == 1 ? Choice::BluetoothCall : k.art == 2 ? Choice::Wireless : Choice::Wheel;
+    float mx = cv->mouse.x / cv->paint.scale, my = cv->mouse.y / cv->paint.scale;
+    int n = (int)k.options.size();
+    int hover = k.enabled && !cv->dragging ? headset_art::ChoiceAt(r, n, mx, my) : headset_art::kNone;
+    headset_art::DrawChoice(cv->paint, c, cv->model.light, kind, r, k.label, k.options, k.selected, hover, cv->down, k.details);
+    if (k.enabled)
+        for (int i = 0; i < n; i++) cv->hits.push_back({ headset_art::ChoiceRect(r, n, i), HitKind::Select, cv->expanded, k.id, i });
+}
+
+void DrawHeadsetEq(const fluent::Palette& c, const flyout::Control& k, D2D1_RECT_F r) {
+    if (k.bands.empty() || k.bands[0].size() != headset_art::kBands) return;
+    cv->eqRect = r;
+    float mx = cv->mouse.x / cv->paint.scale, my = cv->mouse.y / cv->paint.scale;
+    int dragBand = cv->dragging >= k.id && cv->dragging < k.id + headset_art::kBands ? cv->dragging - k.id : headset_art::kNone;
+    int hover = k.enabled && !cv->dragging ? headset_art::EqAt(r, mx, my) : headset_art::kNone;
+    if (hover == headset_art::kReset && !k.other) hover = headset_art::kNone;
+    headset_art::DrawEq(cv->paint, c, cv->model.light, r, k.label, k.text, k.bands[0].data(), nullptr, hover, dragBand, cv->down,
+                        k.other != 0, k.enabled);
+    if (!k.enabled) return;
+    if (k.other) cv->hits.push_back({ headset_art::EqResetRect(r), HitKind::Select, cv->expanded, k.other, 0 });
+    for (int b = 0; b < headset_art::kBands; b++)
+        cv->hits.push_back({ headset_art::EqBandRect(r, b), HitKind::Drag, cv->expanded, k.id + b });
+}
+
+void DrawSwitchRow(const fluent::Palette& c, const flyout::Control& k, float l, float r, float y) {
+    D2D1_RECT_F row{ l - 8, y, r + 8, y + headset_art::kSwitchHeight };
+    Look look = k.enabled ? LookOf(row) : Look::Rest;
+    headset_art::DrawSwitch(cv->paint, c, cv->model.light, { l, y, r, y + headset_art::kSwitchHeight }, k.label, k.text, k.on,
+                            look != Look::Rest, look == Look::Press);
+    if (k.enabled) cv->hits.push_back({ row, HitKind::Select, cv->expanded, k.id, k.on ? 0 : 1 });
+}
+
 // - value +, in one wide pill.
 void DrawStepper(const fluent::Palette& c, const flyout::Control& k, float l, float r, float y) {
     cv->paint.Fill({ l, y, r, y + 56 }, 28, c.card);
@@ -1069,7 +1129,8 @@ void DrawControls(const fluent::Palette& c, float top) {
 
     for (const auto& k : cv->model.controls) {
         float keep = cv->paint.alpha;
-        if (!k.enabled) cv->paint.alpha *= .45f;
+        // The equalizer fades itself.
+        if (!k.enabled && k.kind != K::HeadsetEq) cv->paint.alpha *= .45f;
         switch (k.kind) {
             case K::Tabs: {
                 D2D1_RECT_F bar{ l, y, r, y + 36 };
@@ -1096,6 +1157,13 @@ void DrawControls(const fluent::Palette& c, float top) {
                 DrawTrack(c, k, { l, y + 22, r, y + 56 });
                 break;
             case K::Stepper: DrawStepper(c, k, l, r, y); break;
+            case K::HeadsetMix: DrawHeadsetMix(c, k, { l, y, r, y + headset_art::kMixHeight }); break;
+            case K::HeadsetSidetone: DrawHeadsetSidetone(c, k, { l, y, r, y + headset_art::kSidetoneHeight }); break;
+            case K::HeadsetChoice:
+                DrawHeadsetChoice(c, k, { l, y, r, y + (k.art == 0 ? headset_art::kChoiceHeight : headset_art::kChoiceTallHeight) });
+                break;
+            case K::HeadsetEq: DrawHeadsetEq(c, k, { l, y, r, y + headset_art::kEqHeight }); break;
+            case K::Switch: DrawSwitchRow(c, k, l, r, y); break;
             case K::Level: DrawLevel(c, k, l, r, y); break;
             case K::Action: {
                 D2D1_RECT_F row{ l - 8, y, r + 8, y + 36 };
@@ -1124,9 +1192,24 @@ flyout::Control* FindControl(int id) {
     return nullptr;
 }
 
-// The value under the mouse of a dragged bar ramp or level slider.
-float SliderValue(const flyout::Control& k, float mouseX) {
-    bool ramp = k.kind == flyout::Control::Kind::MouseDial;
+// What is being dragged: a slider (band -1), or one fader of a band editor, whose id is the editor's id + band.
+flyout::Control* FindDragged(int id, int& band) {
+    band = -1;
+    for (auto& k : cv->model.controls)
+        if (k.kind == flyout::Control::Kind::HeadsetEq && id >= k.id && id < k.id + headset_art::kBands && !k.bands.empty() &&
+            k.bands[0].size() == headset_art::kBands) {
+            band = id - k.id;
+            return &k;
+        }
+    return FindControl(id);
+}
+
+float DraggedValue(const flyout::Control& k, int band) { return band >= 0 ? (float)k.bands[0][band] : k.value; }
+
+// The value under the mouse of a dragged bar ramp, level slider or EQ fader.
+float SliderValue(const flyout::Control& k, float mouseX, float mouseY = 0) {
+    if (k.kind == flyout::Control::Kind::HeadsetEq) return (float)headset_art::EqBandValueAt(cv->eqRect, mouseY / cv->paint.scale);
+    bool ramp = k.kind == flyout::Control::Kind::MouseDial || k.kind == flyout::Control::Kind::HeadsetSidetone;
     float inset = ramp ? 0.f : 10.f;
     float left = cv->dragRect.left + inset, right = cv->dragRect.right - inset;
     float f = right > left ? std::clamp((mouseX / cv->paint.scale - left) / (right - left), 0.f, 1.f) : 0;
@@ -1478,12 +1561,14 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MOUSEMOVE: {
             cv->mouse = { (short)LOWORD(lp), (short)HIWORD(lp) };
             if (cv->dragging) {
-                if (flyout::Control* k = FindControl(cv->dragging)) {
-                    float v = SliderValue(*k, (float)cv->mouse.x);
-                    if (v != k->value) {
-                        k->value = v;
+                int band;
+                if (flyout::Control* k = FindDragged(cv->dragging, band)) {
+                    float v = SliderValue(*k, (float)cv->mouse.x, (float)cv->mouse.y);
+                    if (v != DraggedValue(*k, band)) {
+                        if (band >= 0) k->bands[0][band] = (int)v;
+                        else k->value = v;
                         if (k->format) k->text = k->format(v);
-                        Notify(flyout::Command::Preview, cv->expanded, k->id, v);
+                        Notify(flyout::Command::Preview, cv->expanded, cv->dragging, v);
                     }
                 }
             }
@@ -1504,10 +1589,13 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (cv->pressed >= 0 && cv->hits[cv->pressed].kind == HitKind::Drag) {
                 cv->dragging = cv->hits[cv->pressed].id;
                 cv->dragRect = cv->hits[cv->pressed].r;
-                if (flyout::Control* k = FindControl(cv->dragging)) {
-                    k->value = SliderValue(*k, (float)(short)LOWORD(lp));
-                    if (k->format) k->text = k->format(k->value);
-                    Notify(flyout::Command::Preview, cv->expanded, k->id, k->value);
+                int band;
+                if (flyout::Control* k = FindDragged(cv->dragging, band)) {
+                    float v = SliderValue(*k, (float)(short)LOWORD(lp), (float)(short)HIWORD(lp));
+                    if (band >= 0) k->bands[0][band] = (int)v;
+                    else k->value = v;
+                    if (k->format) k->text = k->format(v);
+                    Notify(flyout::Command::Preview, cv->expanded, cv->dragging, v);
                 }
             }
             InvalidateRect(h, nullptr, FALSE);
@@ -1516,7 +1604,9 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             ReleaseCapture();
             cv->down = false;
             if (cv->dragging) {  // the slider's final value
-                if (flyout::Control* k = FindControl(cv->dragging)) Notify(flyout::Command::Control, cv->expanded, k->id, k->value);
+                int band;
+                if (flyout::Control* k = FindDragged(cv->dragging, band))
+                    Notify(flyout::Command::Control, cv->expanded, cv->dragging, DraggedValue(*k, band));
                 cv->dragging = 0;
                 cv->pressed = -1;
                 InvalidateRect(h, nullptr, FALSE);
@@ -1572,12 +1662,14 @@ bool Init(HINSTANCE inst) {
 // A newer model, keeping the value of a slider the user is dragging.
 void TakeModel(const flyout::Model& model) {
     float dragged = 0;
-    flyout::Control* k = cv->dragging ? FindControl(cv->dragging) : nullptr;
-    if (k) dragged = k->value;
+    int band = -1;
+    flyout::Control* k = cv->dragging ? FindDragged(cv->dragging, band) : nullptr;
+    if (k) dragged = DraggedValue(*k, band);
     cv->model = model;
     if (k)
-        if (flyout::Control* now = FindControl(cv->dragging)) {
-            now->value = dragged;
+        if (flyout::Control* now = FindDragged(cv->dragging, band)) {
+            if (band >= 0) now->bands[0][band] = (int)dragged;
+            else now->value = dragged;
             if (now->format) now->text = now->format(dragged);
         }
     cv->modelStamp++;

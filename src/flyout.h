@@ -29,6 +29,13 @@ struct Labels {
 //              button's actuation, rapid trigger and haptics), selected
 //   MouseDial  one setting of a button, drawn by mouse_art: art (0 actuation, 1 rapid trigger, 2 haptics),
 //              label, text (the word for off), value (0 = off), min, max
+//   HeadsetMix       game / chat balance (headset_art): label, options (the words for game, chat and balanced),
+//                    value 0..20; dragged like a slider over min..max
+//   HeadsetSidetone  label, text (the word for off), value (0 = off), min 1, max 15
+//   HeadsetChoice    picture tiles: art (0 wheel, 1 Bluetooth call, 2 wireless mode), label, options, details, selected
+//   HeadsetEq        a 10-band equalizer: label, text (Reset's word), bands[0] (the 10 bands), other (Reset's id,
+//                    0 when there is nothing to reset), enabled; band n drags up and down as id + n
+//   Switch   label, text (the state word), on
 //   Track    label, options, selected
 //   Stepper  - value +: text (the big value), label (under it), value, min, max, step
 //   Level    a mute button and a level slider: label, text, glyph, on (muted), toggle (the button's id), value
@@ -36,7 +43,8 @@ struct Labels {
 //   Note     text
 //   Space    value: its height
 struct Control {
-    enum class Kind { Tabs, MouseSides, MouseDial, Track, Stepper, Level, Action, Note, Space };
+    enum class Kind { Tabs, MouseSides, MouseDial, Track, Stepper, Level, Action, Note, Space, HeadsetMix, HeadsetSidetone,
+                      HeadsetChoice, HeadsetEq, Switch };
     Kind kind = Kind::Note;
     int id = 0;
     int toggle = 0;
@@ -49,6 +57,9 @@ struct Control {
     std::vector<std::wstring> options;
     int art = 0;                    // MouseDial
     int clicks[2][3] = {};          // MouseSides
+    std::vector<std::wstring> details;       // HeadsetChoice
+    std::vector<std::vector<int>> bands;     // HeadsetEq
+    int other = 0;                           // HeadsetEq: Reset's id
     int selected = -1;
     bool enabled = true;
 };

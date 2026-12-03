@@ -27,6 +27,7 @@
 #include "widget.h"
 #include "flyout.h"
 #include "device_controls.h"
+#include "headset_settings.h"
 #include "mouse_settings.h"
 #include "settings_window.h"
 #include "fluent.h"
@@ -36,7 +37,7 @@ namespace {
 
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_RESULTS = WM_APP + 2;
-constexpr UINT WM_MOUSE_STATE = WM_APP + 4;  // mouse_settings has a new reading
+constexpr UINT WM_CONTROLS_STATE = WM_APP + 4;  // mouse_settings or headset_settings has a new reading
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
@@ -1390,7 +1391,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     switch (msg) {
-        case WM_MOUSE_STATE:
+        case WM_CONTROLS_STATE:
             RefreshFlyout();
             return 0;
         case WM_RESULTS: {
@@ -1628,7 +1629,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     UpdatePlaceholder();  // something to click on until the first poll finishes
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
-    mouse::Start(g_hwnd, WM_MOUSE_STATE);
+    mouse::Start(g_hwnd, WM_CONTROLS_STATE);
+    headset::Start(g_hwnd, WM_CONTROLS_STATE);
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
@@ -1639,6 +1641,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     while (PeekMessageW(&m, nullptr, WM_RESULTS, WM_RESULTS, PM_REMOVE)) delete reinterpret_cast<std::vector<DeviceStatus>*>(m.lParam);
     if (notify) UnregisterDeviceNotification(notify);
     mouse::Stop();  // finishes a change that is being written
+    headset::Stop();
     if (g_worker) CloseHandle(g_worker);
     ReleaseMutex(mutex);
     return 0;

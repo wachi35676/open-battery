@@ -45,6 +45,7 @@
 #include <algorithm>
 #include <iterator>
 #include <map>
+#include <mutex>
 
 namespace {
 
@@ -480,6 +481,11 @@ void PollBlackSharkV3X(PollContext& ctx) {
 
 }  // namespace
 
+std::mutex& RazerBus() {
+    static std::mutex bus;
+    return bus;
+}
+
 void PollRazerHeadsets(PollContext& ctx) {
     PollBlackSharkV2HyperSpeed(ctx);
     PollBarracudaX(ctx);
@@ -496,6 +502,7 @@ void PollRazerHeadsets(PollContext& ctx) {
             ctx.Add(cache.status, 0x1532, pid);
             continue;
         }
+        std::lock_guard<std::mutex> bus(RazerBus());
         HidDev d;
         if (!d.Open(*colls[0])) continue;
         // Handshake the headset expects before reads (init, charging state on both links).

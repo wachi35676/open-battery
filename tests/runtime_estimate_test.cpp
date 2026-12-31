@@ -1,4 +1,5 @@
 #include "../src/runtime_estimate.h"
+#include "../src/devices.h"
 #include <cassert>
 #include <cstdio>
 #include <cmath>
@@ -22,6 +23,20 @@ int main() {
     assert(EstimateRuntime({sample(16,80),sample(14,77),sample(12,74),sample(10,71)},now).state==RuntimeState::Stale);
     // A charging phase must not pollute the current discharge estimate.
     {
+        DeviceStatus keyboard;
+        keyboard.chargeKnown = keyboard.full = true;
+        keyboard.batteryBand = BatteryBand::Normal;
+        keyboard.percent = 99;
+        assert(keyboard.FullyCharged() && !keyboard.charging);
+        auto complete = sample(4, keyboard.percent, keyboard.HistoryOnPower());
+        keyboard.full = false;
+        auto unplugged = sample(2, 98, keyboard.HistoryOnPower());
+        assert(complete.charging && !unplugged.charging);
+        auto e = EstimateRuntime({sample(8, 100, true), sample(6, 100, true), complete,
+                                  unplugged, sample(0, 94)}, now);
+        assert(e.state == RuntimeState::Insufficient && e.sampleCount == 2);
+    }
+    {
         auto e=EstimateRuntime({sample(18,26),sample(16,80,true),sample(12,90,true),
                                 sample(9,91),sample(6,87),sample(3,84),sample(0,80)},now);
         assert(e.state==RuntimeState::Ready);
@@ -33,5 +48,25 @@ int main() {
     assert(EstimateRuntime({sample(15,48),sample(12,89),sample(9,87),sample(6,85),sample(3,83),sample(0,81)},now).sampleCount==5);
     // Same reported battery level should not make a green 'charging' line.
     assert(EstimateRuntime({sample(7,50),sample(6,50),sample(5,50),sample(0,50)},now).state==RuntimeState::Insufficient);
+    // The optional taskbar readout must remain explicitly approximate and fail closed.
+    const auto ready = EstimateRuntime({sample(8,80),sample(6,77),sample(4,74),sample(2,71),sample(0,68)},now);
+    assert(CompactRuntimeText(ready) == L"~45h");
+    RuntimeEstimate forecast;
+    forecast.state = RuntimeState::Ready;
+    forecast.hoursRemaining = 0.4;
+    assert(CompactRuntimeText(forecast) == L"<1h");
+    forecast.hoursRemaining = 0.0;
+    assert(CompactRuntimeText(forecast) == L"~0h");
+    forecast.hoursRemaining = -2.0;
+    assert(CompactRuntimeText(forecast).empty());
+    forecast.hoursRemaining = 18;
+    for (const auto state : {RuntimeState::Charging, RuntimeState::Stale, RuntimeState::Flat,
+                             RuntimeState::Insufficient}) {
+        forecast.state = state;
+        assert(CompactRuntimeText(forecast).empty());
+    }
+    forecast.state = RuntimeState::Ready;
+    forecast.hoursRemaining = 139;
+    assert(CompactRuntimeText(forecast) == L"~6d");
     puts("Battery runtime estimation tests passed");
 }

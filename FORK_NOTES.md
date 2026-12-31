@@ -1,14 +1,30 @@
 # About this build
 
-A personal continuation of krisgfx9/Wireless-Device-Battery-Monitor (BatteryHub). The original GitHub
-account was suspended around 21 November 2026 and the repository is offline. This build starts from the last
-upstream C++ commit, `632f204` (21 November 2026, the maintainer's final PR merges), recovered from a public
-mirror (ferloom/Wireless-Device-Battery-Monitor, before its Rust rewrite) and cross-checked against a second,
-unrelated copy whose base commit `fd2267d` is in the same history. Our last directly fetched upstream commit,
-`285d642`, is an ancestor of it.
+A personal continuation of krisgfx9/Wireless-Device-Battery-Monitor (BatteryHub) with its own interface. It split off
+at `632f204` (21 November 2026), when the original went offline for a while. BatteryHub is back and has the most
+device support, so its drivers are merged in here; the interface stays this project's own.
 
-Upstream merged two of our pull requests before it went offline: Phone Link charging (#1254) and the green
-check mark for fully charged devices (#1383).
+## Keeping up with BatteryHub
+
+Last merged: `c46ba83` (24 December 2026, version 1.1.5).
+
+    python scripts/sync-batteryhub.py
+
+fetches BatteryHub and merges it without committing. It takes over the drivers, device tables, HID code, languages,
+driver tests and the README's device list, keeps this project's interface files, and leaves out BatteryHub's own
+interface, updater and release tools. Files both sides changed are listed at the end, to be merged by hand (usually a
+few in `src/drivers`). Then build, check `WirelessBattery.exe --list`, update the commit named above and commit.
+
+What this project adds to files that come from BatteryHub, and must still be there after a merge:
+
+- `src/devices.cpp`: no `PollLogitechG435*` calls (unreliable readings); `diagnostics::DumpExtras` for `report::DumpExtras`.
+- `src/drivers/razer_headset.cpp`, `logitech.cpp`, `drivers.h`: `RazerBus()` and `LogitechBus()`, held while the
+  poll or the settings panel talks to a device.
+- `src/drivers/logitech.cpp`: `ApplyChargeEstimate` (`headset_charge_estimate.h`) for headsets without a charging curve.
+- `src/drivers/kysona.cpp`: the Redragon King Pro 4K (`IsKingPro`).
+
+`src/main.cpp` does what the drivers expect of the app: it leaves out `unsupported` entries, holds back readings with
+`retryAfterMs`, corrects levels marked `percentFromVoltage`, and calls `ShutdownDevices()` at the end.
 
 ## Added here
 
@@ -26,13 +42,14 @@ check mark for fully charged devices (#1383).
 
 The update checker and installer-update path, the *Request support for a device* window (it posted to
 krisgfx.com), *Support the project*, release signing, the Discord release announcement and the funding config.
-The app makes no network connections. The `--dump` diagnostics that lived in the request window's code are
+The app makes no network connections (it links the Windows socket library only because some headsets are read over
+a Bluetooth socket). The `--dump` diagnostics that lived in the request window's code are
 kept in `src/dump_extras.cpp`.
 
 ## Building
 
 - **Visual Studio 2022+** (C++ desktop workload): run `build-msvc.cmd`. It generates `build/version.h` as a
-  `dev` build. `msvc_compat.h` maps one MinGW-only WinRT type name for MSVC; it is only used by this script.
+  `dev` build.
 - **MinGW-w64** (MSYS2): `make` or `build.bat`, as in the README.
 
 Then run `WirelessBattery.exe --list` to see what it finds, and `WirelessBattery.exe` for the taskbar widget.
@@ -40,5 +57,5 @@ The file name stays `WirelessBattery.exe` so existing installs keep their *Start
 
 ## Settings
 
-Stored under `HKCU\Software\WirelessBattery` and changed from the right-click menu. This build adds `LeftSide`
+Stored under `HKCU\Software\WirelessBattery` and changed in the settings window. This build adds `LeftSide`
 (the left placement), `RingStyle` (charge rings), `FlyoutBackdrop` (0 Mica, 1 Acrylic, 2 Clear glass), `DesktopWidget`, `DesktopWidgetSize` (0-4), `DesktopWidgetBackdrop` (0 glass, 1 frosted, 2 solid), `DesktopWidgetOnTop`, `DesktopWidgetLocked`, `DesktopWidgetPlaced`, `DesktopWidgetX` / `DesktopWidgetY`.

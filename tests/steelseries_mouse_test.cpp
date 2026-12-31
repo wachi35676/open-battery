@@ -141,6 +141,8 @@ int main() {
         { 0x185A, true, L"SteelSeries Aerox 9 Wireless", L"steelseries:1858" },
         { 0x1840, false, L"SteelSeries Prime Wireless", L"steelseries:1840" },
         { 0x1842, true, L"SteelSeries Prime Wireless", L"steelseries:1840" },
+        { 0x1848, false, L"SteelSeries Prime Mini Wireless", L"steelseries:1848" },
+        { 0x184A, true, L"SteelSeries Prime Mini Wireless", L"steelseries:1848" },
         { 0x1860, false, L"SteelSeries Aerox 5 Wireless Diablo IV Edition", L"steelseries:1860" },
     };
     const Sample stepSamples[] = {

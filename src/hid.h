@@ -25,7 +25,10 @@ struct HIDP_CAPS {
 #endif
 
 #include <initializer_list>
+#include <cwctype>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "devices.h"
@@ -33,9 +36,11 @@ struct HIDP_CAPS {
 struct HidColl {
     std::wstring path;
     std::wstring product;  // filled by the Linux backend from sysfs; unused on Windows
-    USHORT vid = 0, pid = 0;
+    USHORT vid = 0, pid = 0, version = 0;
     int iface = -1;  // USB interface number (MI_xx in the path), -1 when unknown
+    bool btDisconnected = false;  // true when Windows reports the device's Bluetooth link as disconnected
     HIDP_CAPS caps{};
+    std::wstring transportId;  // physical container, or a conservative current-instance path fallback
     USHORT page() const { return caps.UsagePage; }
     USHORT usage() const { return caps.Usage; }
     USHORT inLen() const { return caps.InputReportByteLength; }
@@ -44,6 +49,69 @@ struct HidColl {
 };
 
 std::vector<HidColl> EnumHid();
+
+// Presence is recorded before a handle is opened: query permissions and report
+// capabilities cannot turn an enumerated receiver into a removed receiver.
+struct HidInventory {
+    std::vector<HidColl> colls;
+    std::set<std::wstring> presentTransports;
+    bool complete = false;
+};
+
+namespace hid_inventory {
+enum class Step { Found, Skipped, Finished, Failed };
+
+inline std::wstring Lower(std::wstring text) {
+    for (auto& ch : text) ch = static_cast<wchar_t>(towlower(ch));
+    return text;
+}
+
+inline bool HasContainerIdentity(const std::wstring& container) {
+    return !container.empty() && container != L"{00000000-0000-0000-0000-000000000000}";
+}
+
+// Windows puts every device on a non-removable port into the computer's own container.
+// It says nothing about which device this is, so such a device is told apart by its path.
+inline bool IsSharedContainer(const std::wstring& container) {
+    return Lower(container) == L"{00000000-0000-0000-ffff-ffffffffffff}";
+}
+
+// Adapter.Next resolves only the interface path and container. Adapter.Load may
+// then inspect attributes/caps, but its failure does not erase presence evidence.
+template <typename Adapter>
+HidInventory Scan(Adapter& adapter) {
+    HidInventory out;
+    if (!adapter.Begin()) return out;
+    out.complete = true;
+    for (unsigned index = 0;; ++index) {
+        HidColl coll;
+        std::wstring container;
+        Step step = adapter.Next(index, coll, container);
+        if (step == Step::Finished) break;
+        if (step == Step::Failed) { out.complete = false; break; }
+        if (step == Step::Skipped) { out.complete = false; continue; }
+        if (coll.path.empty()) { out.complete = false; continue; }
+        const bool shared = IsSharedContainer(container);
+        if (HasContainerIdentity(container) && !shared) coll.transportId = L"container:" + Lower(container);
+        else {
+            coll.transportId = L"path:" + Lower(coll.path);
+            // An unidentified collection of a tracked product could still be
+            // its old receiver. Unrelated devices cannot mask an unplug.
+            if (shared) {}  // positively identified as built in: its path is exact presence evidence
+            else if (!coll.vid || coll.vid == 0x046D || (coll.vid == 0x388D && coll.pid == 0x0002))
+                out.complete = false;
+        }
+        out.presentTransports.insert(coll.transportId);
+        if (adapter.Load(coll)) out.colls.push_back(std::move(coll));
+    }
+    adapter.End();
+    return out;
+}
+}  // namespace hid_inventory
+
+#ifdef _WIN32
+HidInventory EnumHidInventory();
+#endif
 
 class HidDev {
 public:
@@ -62,9 +130,16 @@ public:
     bool ok() const { return fd_ >= 0; }
 #endif
     const HidColl& coll() const { return c_; }
+#ifdef _WIN32
+    bool HasInputOutputReport(BYTE reportId) const;
+#endif
 
     bool Write(const std::vector<BYTE>& data, int timeoutMs = 500);
     bool Write(std::initializer_list<BYTE> data, int timeoutMs = 500) { return Write(std::vector<BYTE>(data), timeoutMs); }
+    // Writes a request and waits for an input response. Windows arms the input read before writing;
+    // writeSucceeded distinguishes a failed write from a request that received no response.
+    int WriteAndRead(const std::vector<BYTE>& data, std::vector<BYTE>& buf, int timeoutMs,
+                     bool* writeSucceeded = nullptr);
     // Reads one input report into `buf` (resized to fit). Returns the byte count, or -1 on timeout/error.
     int Read(std::vector<BYTE>& buf, int timeoutMs);
     // For collections without an interrupt OUT pipe (WriteFile fails there): arms a read, sends

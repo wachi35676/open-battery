@@ -1,4 +1,5 @@
-// Nothing / CMF wireless earbuds (Nothing Ear (3a), Ear (a), Ear (2), Ear, CMF Buds, ...).
+// Nothing / CMF wireless earbuds (Nothing Ear (3a), Ear (a), Ear (2), Ear, CMF Buds, ...), Nothing / CMF
+// headphones, the CMF Neckband Pro and the CMF Clip Pro.
 // Windows does not expose a battery level for them over Classic Bluetooth, so they are queried
 // over their NT Link RFCOMM service ({aeac4a03-dff5-498f-843a-34487cf133eb}) using the read-only
 // 0xC007 battery command (protocol in nothing_ear_protocol.h).
@@ -8,6 +9,7 @@
 #include <ws2bth.h>
 
 #include "drivers.h"
+#include "bt_session_gate.h"
 #include "nothing_ear_protocol.h"
 
 #include <setupapi.h>
@@ -25,16 +27,6 @@ const GUID kNtLink = { 0xaeac4a03, 0xdff5, 0x498f, { 0x84, 0x3a, 0x34, 0x48, 0x7
 const DEVPROPKEY kIsConnected = { { 0x83DA6326, 0x97A6, 0x4088, { 0x94, 0x53, 0xA1, 0x92, 0x3F, 0x57, 0x3B, 0x29 } }, 15 };
 
 struct Earbuds { std::wstring name; std::wstring addrText; ULONGLONG addr; };
-
-bool LooksLikeNothingEar(const std::wstring& name) {
-    std::wstring n = name;
-    for (auto& ch : n) ch = towlower(ch);
-    if (n.find(L"nothing") != std::wstring::npos &&
-        (n.find(L"ear") != std::wstring::npos || n.find(L"buds") != std::wstring::npos))
-        return true;
-    return n.find(L"ear (") != std::wstring::npos || n.find(L"ear 3a") != std::wstring::npos ||
-           n.find(L"cmf buds") != std::wstring::npos;
-}
 
 std::vector<Earbuds> FindConnectedEarbuds() {
     std::vector<Earbuds> out;
@@ -61,7 +53,7 @@ std::vector<Earbuds> FindConnectedEarbuds() {
                                        nullptr, 0) ||
             t != DEVPROP_TYPE_STRING)
             continue;
-        if (!LooksLikeNothingEar(name)) continue;
+        if (!NothingEar::LooksLikeNothingAudio(name)) continue;
         out.push_back({ name, hex, addr });
     }
     SetupDiDestroyDeviceInfoList(di);
@@ -124,21 +116,46 @@ std::wstring Pct(int v) { return v >= 0 ? std::to_wstring(v) + L"%" : L"-"; }
 
 void PollNothingEar(PollContext& ctx) {
     std::vector<Earbuds> list = FindConnectedEarbuds();
+    static bt_session::Gate<DeviceStatus> gate;  // see bt_session_gate.h
+    std::vector<std::uint64_t> connected;
+    for (const Earbuds& b : list) connected.push_back(b.addr);
+    gate.Keep(connected);
     if (list.empty() || !StartWinsock()) return;
     for (const Earbuds& b : list) {
+        const ULONGLONG now = GetTickCount64();
+        if (!gate.MayOpen(b.addr, now)) {
+            if (const DeviceStatus* last = gate.Last(b.addr)) ctx.out.push_back(*last);
+            continue;
+        }
         NothingEar::Status st;
-        if (!ReadStatus(b.addr, st)) continue;
+        if (!ReadStatus(b.addr, st)) {
+            gate.Failed(b.addr, now);
+            continue;
+        }
         DeviceStatus s;
         s.key = L"nothingear:" + b.addrText;
         s.name = b.name;
         s.via = L"Bluetooth";
         s.kind = DeviceKind::Headset;
+        if (st.body >= 0) {  // headphones / neckband: one battery, no earbuds or case
+            s.percent = st.body;
+            s.charging = st.bodyCharging;
+            s.full = st.body >= 100 && st.bodyCharging;
+            s.graceSec = 180;
+            gate.Succeeded(b.addr, now, s);
+            ctx.out.push_back(s);
+            continue;
+        }
         if (st.left >= 0 && st.right >= 0) s.percent = st.left < st.right ? st.left : st.right;
         else s.percent = st.left >= 0 ? st.left : st.right;
         s.charging = st.leftCharging || st.rightCharging;
         s.detail = L"L " + Pct(st.left) + L", R " + Pct(st.right);
         if (st.caseLevel >= 0) s.detail += L", case " + Pct(st.caseLevel);
+        if (st.left >= 0) s.batteries.push_back({ L"Left", st.left, st.leftCharging, st.left >= 100 && st.leftCharging });  // PR #3946
+        if (st.right >= 0) s.batteries.push_back({ L"Right", st.right, st.rightCharging, st.right >= 100 && st.rightCharging });
+        if (st.caseLevel >= 0) s.batteries.push_back({ L"Case", st.caseLevel, st.caseCharging, st.caseLevel >= 100 && st.caseCharging });
         s.graceSec = 180;
+        gate.Succeeded(b.addr, now, s);
         ctx.out.push_back(s);
     }
 }

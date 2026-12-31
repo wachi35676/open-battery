@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <climits>
 #include <cwctype>
 #include <cstdio>
 #include <cstring>
@@ -45,7 +46,11 @@ void FinalizeCollection(ReportInfo& r, const ReportBits& bits, bool hasIds) {
         (void)id;
         r.in = std::max(r.in, (arr[0] + 7) / 8 + (hasIds ? 1 : 0));
         r.out = std::max(r.out, (arr[1] + 7) / 8 + (hasIds ? 1 : 0));
-        r.feat = std::max(r.feat, (arr[2] + 7) / 8 + (hasIds ? 1 : 0));
+        // hidraw feature ioctls always include a report-number byte,
+        // even for unnumbered reports (report ID 0).
+        // Collections without feature data must keep featLen() == 0.
+        if (arr[2] > 0)
+            r.feat = std::max(r.feat, (arr[2] + 7) / 8 + 1);
     }
 }
 
@@ -251,12 +256,29 @@ int HidDev::Read(std::vector<BYTE>& buf, int timeoutMs) {
     struct pollfd pfd{ fd_, POLLIN, 0 };
     int pr = ::poll(&pfd, 1, timeoutMs > 0 ? timeoutMs : 0);
     if (pr <= 0 || !(pfd.revents & POLLIN)) return -1;
-    std::vector<BYTE> tmp(c_.inLen(), 0);
+    // hidraw keeps one report queue per device node, and the HID++ short (7-byte) and long
+    // (20-byte) collections of a device are usually two descriptors of the same node. Whichever
+    // handle polls first consumes the whole report, so a long reply picked up through the short
+    // collection was truncated to the collection's own length and the rest of its payload lost
+    // (unit ids and other multi-byte identity fields never survived). Read with a buffer that can
+    // hold the largest report any collection of this node can deliver.
+    std::vector<BYTE> tmp(std::max<size_t>(c_.inLen(), 64), 0);
     ssize_t got = ::read(fd_, tmp.data(), tmp.size());
     if (got <= 0) return -1;
     size_t off = tmp[0] == 0 ? 1 : 0;
     buf.assign(tmp.begin() + off, tmp.begin() + got);
     return (int)buf.size();
+}
+
+// hidraw queues input reports while the device is open, so a reply that arrives right after the
+// write is not lost: write first, then read.
+int HidDev::WriteAndRead(const std::vector<BYTE>& data, std::vector<BYTE>& buf, int timeoutMs,
+                         bool* writeSucceeded) {
+    if (writeSucceeded) *writeSucceeded = false;
+    if (!ok() || !c_.inLen() || !c_.outLen() || data.empty() || timeoutMs <= 0) return -1;
+    if (!Write(data, timeoutMs)) return -1;
+    if (writeSucceeded) *writeSucceeded = true;
+    return Read(buf, timeoutMs);
 }
 
 int HidDev::SetOutputAndRead(const std::vector<BYTE>& data, std::vector<BYTE>& buf, int timeoutMs) {
@@ -302,6 +324,39 @@ bool HidDev::GetFeatureByte(BYTE reportId, BYTE& value) {
 
 std::wstring HidProduct(const HidColl& c) { return c.product; }
 
+// Identifier of the physical device behind a hidraw node, the counterpart of the
+// Windows container id.  Interfaces of one USB receiver share the parent USB
+// device path; Bluetooth and other virtual HIDs have no USB parent to strip, so
+// their HID device path is used as is.
+std::wstring HidContainer(const std::wstring& path) {
+    std::string node = fs::path(WideToUtf8(path)).filename().string();
+    std::string sys = "/sys/class/hidraw/" + node + "/device";
+
+    char resolved[PATH_MAX];
+    if (realpath(sys.c_str(), resolved) == nullptr) {
+        return path;  // unknown: fall back to the node itself, still stable
+    }
+
+    // /sys/devices/.../usb1/1-1/1-1:1.0/0003:3554:FC0A.0001
+    //                          ^ interface: cut here, keep up to the USB device
+    std::string full = resolved;
+    std::string container = full;
+    size_t pos = 0;
+    while (pos < full.size()) {
+        size_t next = full.find('/', pos);
+        if (next == std::string::npos) next = full.size();
+        std::string comp = full.substr(pos, next - pos);
+        size_t colon = comp.find(':');
+        if (colon != std::string::npos && comp.find('.', colon) != std::string::npos) {
+            container = full.substr(0, pos);
+            if (!container.empty() && container.back() == '/') container.pop_back();
+            break;
+        }
+        pos = next + 1;
+    }
+    return Utf8ToWide(container);
+}
+
 std::wstring Hex4(USHORT v) {
     wchar_t b[8];
     swprintf(b, 8, L"%04X", v);
@@ -333,6 +388,7 @@ static bool Contains(const std::wstring& hay, const wchar_t* needle) {
 DeviceKind GuessKind(const std::wstring& name) {
     std::wstring n;
     for (wchar_t ch : name) n.push_back((wchar_t)towlower((wint_t)ch));
+    if (Contains(n, L"trackpad") || Contains(n, L"touchpad")) return DeviceKind::Touchpad;
     if (Contains(n, L"mouse") || Contains(n, L"mice") || Contains(n, L"trackball")) return DeviceKind::Mouse;
     if (Contains(n, L"keyboard") || Contains(n, L"keys")) return DeviceKind::Keyboard;
     if (Contains(n, L"controller") || Contains(n, L"gamepad") || Contains(n, L"xbox") ||
@@ -346,14 +402,17 @@ DeviceKind GuessKind(const std::wstring& name) {
 }
 
 DeviceKind KindFromCollections(const std::vector<HidColl>& all, USHORT vid, USHORT pid) {
-    bool mouse = false, pad = false, kbd = false;
+    bool touchpad = false, mouse = false, pad = false, kbd = false;
     for (const auto& c : all) {
-        if (c.vid != vid || c.pid != pid || (c.caps.UsagePage && c.caps.UsagePage != 0x01)) continue;
+        if (c.vid != vid || c.pid != pid) continue;
+        if (c.caps.UsagePage == 0x0D && c.caps.Usage == 0x05) { touchpad = true; continue; }
+        if (c.caps.UsagePage && c.caps.UsagePage != 0x01) continue;
         if (!c.caps.Usage) continue;
         mouse |= c.caps.Usage == 0x02;
         pad |= c.caps.Usage == 0x04 || c.caps.Usage == 0x05;
         kbd |= c.caps.Usage == 0x06;
     }
+    if (touchpad) return DeviceKind::Touchpad;
     if (mouse) return DeviceKind::Mouse;
     if (pad) return DeviceKind::Gamepad;
     if (kbd) return DeviceKind::Keyboard;

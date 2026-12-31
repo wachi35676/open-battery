@@ -24,6 +24,9 @@
 #include "labels.h"
 #include "rename_dialog.h"
 #include "drivers/drivers.h"
+#include "device_prefs.h"
+#include "refresh_policy.h"
+#include "voltage_charge.h"
 #include "widget.h"
 #include "flyout.h"
 #include "device_controls.h"
@@ -758,9 +761,22 @@ void UpdateWidget() {
 void RefreshFlyout();
 void EnsureDesktopWidget();
 
+// Some devices only tell their battery voltage, which reads far too high while charging and just after: a G PRO X
+// Wireless at 20% shows as 85% on the cable. The drivers mark such a level; see voltage_charge.h.
+void CorrectVoltageLevel(DeviceStatus& s) {
+    static std::map<std::wstring, voltage_charge::State> states;
+    if (!s.percentFromVoltage || s.percent < 0) return;
+    int shown = voltage_charge::Adjust(states[s.key], s.charging, s.full, s.percent, s.millivolts,
+                                       (voltage_charge::Curve)s.chargeCurve, GetTickCount64());
+    if (shown == s.percent) return;
+    s.percent = shown;
+    s.levelText.clear();
+}
+
 void OnResults(std::vector<DeviceStatus>& results) {
     std::map<std::wstring, bool> seen;
     for (auto& s : results) {
+        CorrectVoltageLevel(s);
         auto& e = g_entries[s.key];
         if (!e.uid) e.uid = StableId(s.key);
         e.st = s;
@@ -772,7 +788,7 @@ void OnResults(std::vector<DeviceStatus>& results) {
         if (const auto it = g_alertLatches.find(s.key); it != g_alertLatches.end())
             e.lowWarned = it->second;
         bool notify = !IsHidden(s.key) &&
-                      alerts::ShouldNotify(s, alerts::EffectiveThreshold(g_alertOverrides, s.key), e.lowWarned);
+                      alerts::ShouldNotify(s, alerts::EffectiveThreshold(g_alertOverrides, s.key, LOW_BATTERY), e.lowWarned);
         g_alertLatches[s.key] = e.lowWarned;
         if (g_alertLatches.size() > 256) g_alertLatches.erase(g_alertLatches.begin());
         if (g_recordHistory && s.connected && !s.asleep && s.percent >= 0)
@@ -1364,16 +1380,26 @@ std::vector<DeviceStatus> DemoDeskDevices() {
     };
 }
 
+// The supported devices. The drivers also list wireless mice and keyboards whose battery nobody can read yet
+// ("unsupported"): those are left out, there is nothing to show for them.
+std::vector<DeviceStatus> PollDevices() {
+    std::vector<DeviceStatus> list = PollAllDevices();
+    list.erase(std::remove_if(list.begin(), list.end(), [](const DeviceStatus& s) { return s.unsupported; }), list.end());
+    return list;
+}
+
 DWORD WINAPI Worker(LPVOID) {
     // At sign-in a USB receiver may enumerate before its wireless link is ready.
     constexpr DWORD startupPollDelays[] = { 3000, 7000, 15000 };
     size_t startupPoll = 0;
     HANDLE events[2] = { g_stopEvt, g_refreshEvt };
     for (;;) {
-        auto* v = new std::vector<DeviceStatus>(g_demoDesk ? DemoDeskDevices() : g_demo ? DemoDevices() : PollAllDevices());
+        auto* v = new std::vector<DeviceStatus>(g_demoDesk ? DemoDeskDevices() : g_demo ? DemoDevices() : PollDevices());
+        DWORD settle = refresh_policy::DeferUnconfirmed(*v, INFINITE);  // a level still settling: hold it back, ask again
         if (!PostMessageW(g_hwnd, WM_RESULTS, 0, (LPARAM)v)) delete v;
         DWORD delay = g_pollIntervalMs;
         if (startupPoll < ARRAYSIZE(startupPollDelays)) delay = startupPollDelays[startupPoll++];
+        delay = std::min(delay, settle);
         if (WaitForMultipleObjects(2, events, FALSE, delay) == WAIT_OBJECT_0) return 0;
     }
 }
@@ -1443,6 +1469,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             widget::Destroy();
             SetEvent(g_stopEvt);
             if (g_worker) WaitForSingleObject(g_worker, 5000);
+            ShutdownDevices();
             for (auto& [k, e] : g_entries) {
                 if (e.added) TrayDelete(e.uid);
                 if (e.icon) DestroyIcon(e.icon);
@@ -1493,7 +1520,8 @@ int ListToConsole(bool dump) {
         }
         return 0;
     }
-    auto list = PollAllDevices();
+    auto list = PollDevices();
+    ShutdownDevices();
     if (list.empty()) write(L"No devices with battery info found.\n");
     for (auto& s : list) {
         Accent accent = BrandOf(s);
@@ -1520,7 +1548,8 @@ int ListJson() {
         if (AttachConsole(ATTACH_PARENT_PROCESS))
             out = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     }
-    std::string text = DevicesToJson(PollAllDevices());  // UTF-8
+    std::string text = DevicesToJson(PollDevices());  // UTF-8
+    ShutdownDevices();
     if (out && out != INVALID_HANDLE_VALUE) {
         DWORD written = 0;
         WriteFile(out, text.data(), (DWORD)text.size(), &written, nullptr);
@@ -1624,6 +1653,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     LoadOrder();
     LoadAliases();
     LoadAlertThresholds();
+    device_prefs::Load();
     battery_history::Initialize(g_demo);
     Reconcile();
     UpdatePlaceholder();  // something to click on until the first poll finishes

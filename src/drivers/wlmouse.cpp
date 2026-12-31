@@ -7,6 +7,12 @@
 // list as recorded by github.com/late-autumn-gif/mousedock (docs/device-db/mouse-db.json, same Feature 0 /
 // 0x83 battery query), github.com/OpenMouse-Project/mouse-protocol (src/drivers/vendors.ts) and
 // github.com/Zelozzzz/dorsal (src/dorsal/models.py). A860 was polled before as an unnamed cable.
+// Beast X Mini Pro cable (A869) and the WLMouse 1K receiver (A882, shared by several models): tested on
+// hardware by an owner with this exact 0x83 query (issue #342). The 1K receiver stays silent while the
+// mouse is paired to its 8K receiver, so both receivers plugged in do not list the mouse twice.
+// HUAN, HUAN M and STRIDER (A863 / A872 8K receivers, A864 / A859 / A873 mice on their cable), the Beast MAX
+// cable A881 and the YING cable A875 come from device requests with the same FFFF:0000 65-byte collection; not
+// tested on hardware.
 // Read-only status query on the vendor collection (usage page FFFF, 65-byte feature report 0):
 //   SET_FEATURE [00][00][00][02][02][00][83][00 ...], then GET_FEATURE report 0 until
 //   [00][status][00][02][02][00][83][charging][battery%]; status A1 / A2 = answered, A0 = mouse asleep.
@@ -30,15 +36,25 @@ const Model kModels[] = {
     { 0xA879, false, L"WLMouse Sword X 8K", 0xA878 },
     { 0xA884, false, L"WLMouse Beast X 8K", 0xA883 },
     { 0xA861, false, L"WLMouse Beast G", 0xA860 },
+    { 0xA869, false, L"WLMouse Beast X Mini Pro", 0xA868 },  // cable (issue #342)
     { 0xA866, false, L"WLMouse mouse", 0 },
     { 0xA867, false, L"WLMouse mouse", 0 },
     { 0xA871, false, L"WLMouse Beast X Pro", 0xA870 },  // cable; tested on the charging Beast X Pro
+    { 0xA886, false, L"WLMouse Beast X Mini", 0xA885 },  // cable (seen on hardware)
+    { 0xA864, false, L"WLMouse HUAN", 0xA863 },
+    { 0xA859, false, L"WLMouse HUAN M", 0 },
+    { 0xA873, false, L"WLMouse STRIDER", 0xA872 },
+    { 0xA881, false, L"WLMouse Beast MAX", 0xA880 },
+    { 0xA875, false, L"WLMouse YING", 0xA874 },  // the receiver is read by glorious.cpp
+    { 0xA863, true, L"WLMouse HUAN", 0 },
+    { 0xA872, true, L"WLMouse STRIDER", 0 },
     { 0xA856, true, L"WLMouse Beast X V2", 0 },  // 8K receiver; seen with a Beast X V2 Max
     { 0xA860, true, L"WLMouse Beast G", 0 },  // 8K receiver
     { 0xA868, true, L"WLMouse Beast X Mini Pro", 0 },
     { 0xA870, true, L"WLMouse Beast X Pro", 0 },
     { 0xA878, true, L"WLMouse Sword X 8K", 0 },
     { 0xA880, true, L"WLMouse Beast MAX", 0 },
+    { 0xA882, true, L"WLMouse mouse", 0 },  // 1K receiver, shared by several models (issue #342)
     { 0xA883, true, L"WLMouse Beast X 8K", 0 },
     { 0xA885, true, L"WLMouse Beast X Mini", 0 },
 };

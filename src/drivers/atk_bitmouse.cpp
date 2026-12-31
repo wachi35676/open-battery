@@ -23,11 +23,14 @@
 // productId 4472 (0x1178), usagePage 0xFF10 usage 1, "ATK 8K Nano Dongle", and reads battery and link state
 // with GetConfigData (0x82) sent as feature report 0, the reply matched on its first byte.
 #include "drivers.h"
+#include "family_readers.h"
 
 namespace {
 
 const USHORT kVid = 0x373B;
 const USHORT kNanoDongle = 0x1216;
+const USHORT kR1SePlusDongle = 0x133F;  // Wireless mouse -1k dongle
+const USHORT kNkCable = 0x124C;  // VXE R1 NK on its USB-C cable (PR #100)
 const USHORT kNano8kDongle = 0x1178;
 const USHORT kZeroCable = 0x1154;
 
@@ -143,26 +146,56 @@ void PollNano8k(PollContext& ctx) {
 
 }  // namespace
 
+int BitmouseQuery(HidDev& device, BYTE command) { return Query(device, command); }
+
+// ATK Holtek 8K dongle (373B:1178) for the auto-detect pass: GetConfigData (0x82) as feature report 0,
+// battery and link state in the input reply (see the file header). True when the receiver answered, also
+// with no mouse paired or awake behind it; `asleep` then tells the caller to keep the last value.
+bool HoltekQueryBattery(HidDev& device, DeviceStatus& status) {
+    std::vector<BYTE> reply;
+    if (!QueryNano8kConfig(device, reply)) return false;
+    if (reply[9] == 0) {
+        status.asleep = true;
+        return true;
+    }
+    const int level = reply[8] & 0x7F;
+    if (level < 1 || level > 100) return false;
+    status.percent = level;
+    status.charging = (reply[8] & 0x80) != 0;
+    return true;
+}
+
 void PollAtkBitmouse(PollContext& ctx) {
     PollZero(ctx);
     PollNano8k(ctx);
-    if (ctx.IsClaimed(kVid, kNanoDongle)) return;
-    for (const HidColl* c : ctx.Find(kVid, kNanoDongle, [](const HidColl& c) {
-             return c.page() == 0xFF05 && c.usage() == 0x0001 && c.outLen() >= 64 && c.inLen() >= 8;
-         })) {
-        HidDev d;
-        if (!d.Open(*c)) continue;
-        int level = Query(d, 0x07);
-        if (level < 1 || level > 100) continue;  // asleep / off, or no valid reading
-        DeviceStatus s;
-        s.key = L"atknk:" + Hex4(kNanoDongle);
-        s.name = L"ATK / VXE NK mouse";  // the dongle is shared by several NearLink models
-        s.kind = DeviceKind::Mouse;
-        s.via = L"2.4 GHz receiver";
-        s.graceSec = 1800;  // the dongle stops answering while the mouse sleeps: keep the last value
-        s.percent = level;
-        s.charging = Query(d, 0x0F) == 1;
-        ctx.Add(s, kVid, kNanoDongle);
-        break;
+    // The VXE R1 NK on its USB-C cable (373B:124C, PR #100) answers the same NearLink frames, target 01, on
+    // the same FF05:0001 collection. The cable is tried first so an idle dongle cannot hand back a stale
+    // reading while the mouse is wired; both report under the dongle's key, so charging is one entry.
+    for (USHORT pid : { kNkCable, kNanoDongle, kR1SePlusDongle }) {
+        if (ctx.IsClaimed(kVid, pid)) continue;
+        const bool wired = pid == kNkCable;
+        bool added = false;
+        for (const HidColl* c : ctx.Find(kVid, pid, [](const HidColl& c) {
+                 return c.page() == 0xFF05 && c.usage() == 0x0001 && c.outLen() >= 64 && c.inLen() >= 8;
+             })) {
+            HidDev d;
+            if (!d.Open(*c)) continue;
+            int level = Query(d, 0x07);
+            if (level < 1 || level > 100) continue;  // asleep / off, or no valid reading
+            DeviceStatus s;
+            s.key = L"atknk:" + Hex4(wired ? kNanoDongle : pid);
+            std::wstring product = wired ? HidProduct(*c) : L"";
+            if (pid == kR1SePlusDongle) product = L"VXE R1 SE Plus";
+            s.name = product.empty() ? L"ATK / VXE NK mouse" : product;  // the dongle is shared by several models
+            s.kind = DeviceKind::Mouse;
+            s.via = wired ? L"USB cable" : L"2.4 GHz receiver";
+            s.graceSec = 1800;  // the dongle stops answering while the mouse sleeps: keep the last value
+            s.percent = level;
+            s.charging = wired || Query(d, 0x0F) == 1;
+            ctx.Add(s, kVid, pid);
+            added = true;
+            break;
+        }
+        if (added && wired) ctx.Claim(kVid, kNanoDongle);  // the mouse is listed once, from its cable
     }
 }

@@ -96,13 +96,18 @@ bool NovaFamily(HidDev& d, USHORT pid, DeviceStatus& s) {
         s.connected = r[1] != 0x01;
         s.percent = MapTo100(r[2], 0, 4);
         s.charging = r[3] == 0x01;
-    } else if (In(pid, { 0x2269, 0x226D, 0x2232, 0x2253 })) {  // Nova 3P Wireless, Nova 5
-        s = Headset(pid, In(pid, { 0x2232, 0x2253 }) ? L"SteelSeries Arctis Nova 5" : L"SteelSeries Arctis Nova 3P Wireless");
+    } else if (In(pid, { 0x2269, 0x226D, 0x2232, 0x2253, 0x2255, 0x2264 })) {  // Nova 3P Wireless, Nova 5 / 5X
+        // 2255 and 2264: later Nova 5X revisions, same reply per github.com/elegos/Linux-Arctis-Manager and
+        // github.com/loteran/Arctis-Sound-Manager. 2264 is the id users reported (#2678); reading untested.
+        s = Headset(pid, pid == 0x2232 ? L"SteelSeries Arctis Nova 5"
+                       : In(pid, { 0x2253, 0x2255, 0x2264 }) ? L"SteelSeries Arctis Nova 5X"
+                                                             : L"SteelSeries Arctis Nova 3P Wireless");
         s.connected = r[1] != 0x02;
         s.percent = Clamp100(r[3]);
         s.charging = r[4] == 0x01;
-    } else if (pid == 0x230A) {  // Arctis GameBuds: lowest of the buds that are out of the case
-        s = Headset(pid, L"SteelSeries Arctis GameBuds");
+    } else if (pid == 0x230A || pid == 0x2317) {  // Arctis GameBuds (X): lowest of the buds that are out of the case
+        // GameBuds X (2317): the same 00 B0 reply, recorded with both buds out of the case.
+        s = Headset(pid, pid == 0x2317 ? L"SteelSeries Arctis GameBuds X" : L"SteelSeries Arctis GameBuds");
         int lvl = -1;
         if (r[3] == 0x03) lvl = r[5];
         if (r[4] == 0x03) lvl = lvl < 0 ? r[6] : std::min<int>(lvl, r[6]);
@@ -187,8 +192,11 @@ const AeroxModel kAerox[] = {
     { 0x185E, 0x185C, L"SteelSeries Aerox 5 Wireless Destiny 2 Lightfall Edition", true, false },
     { 0x1858, 0x1858, L"SteelSeries Aerox 9 Wireless", false, false },
     { 0x185A, 0x1858, L"SteelSeries Aerox 9 Wireless", true, false },
+    { 0x1874, 0x1874, L"SteelSeries Aerox 9 Wireless WOW Edition", false, false },  // untested hardware
     { 0x1840, 0x1840, L"SteelSeries Prime Wireless", false, false },
     { 0x1842, 0x1840, L"SteelSeries Prime Wireless", true, false },
+    { 0x1848, 0x1848, L"SteelSeries Prime Mini Wireless", false, false },  // receiver tested in issue #4180
+    { 0x184A, 0x1848, L"SteelSeries Prime Mini Wireless", true, false },   // cable, untested
     { 0x1860, 0x1860, L"SteelSeries Aerox 5 Wireless Diablo IV Edition", false, false },  // untested hardware
 };
 
@@ -270,9 +278,11 @@ const Model kModels[] = {
     { { 0x1260, 0x12AD, 0x1252 }, PageFF43, Arctis7 },
     { { 0x12C2 }, Iface0, Arctis9 },
     { { 0x1290 }, Iface0, ArctisProWireless },
-    { { 0x12E0, 0x225D }, Iface4, NovaProWireless },
-    { { 0x220E, 0x2212, 0x2216, 0x2236, 0x2269, 0x226D, 0x2232, 0x2253, 0x230A, 0x2202, 0x22A1, 0x227E, 0x2206, 0x2258, 0x229E,
-        0x22AD, 0x223A, 0x22A9, 0x227A, 0x22A4, 0x22A5, 0x220A, 0x22A7 },
+    // 12E5: another Nova Pro Wireless base station id (listed with 12E0); untested.
+    { { 0x12E0, 0x12E5, 0x225D }, Iface4, NovaProWireless },
+    { { 0x220E, 0x2212, 0x2216, 0x2236, 0x2269, 0x226D, 0x2232, 0x2253, 0x230A, 0x2317, 0x2202, 0x22A1, 0x227E, 0x2206, 0x2258, 0x229E,
+        0x22AD, 0x223A, 0x22A9, 0x227A, 0x22A4, 0x22A5, 0x220A, 0x22A7,
+        0x2264, 0x2255, 0x22AB },  // Nova 5X, Nova 7 WOW Edition (device requests, hardware untested)
       PageFFC0, NovaFamily },
     { AeroxPids(), Iface3, Aerox },
     { { 0x1830, 0x1872 }, Iface3, Rival },

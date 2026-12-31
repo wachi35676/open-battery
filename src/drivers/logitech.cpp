@@ -11,9 +11,11 @@
 // github.com/Sapd/HeadsetControl (headset voltage calibration); PRO X Wireless: G HUB's power model
 // for 046D:0ABA (pro_headset/pro_x_wireless_headset_battery.xml), checked against G HUB (#3434).
 #include "drivers.h"
+#include "charge_estimate.h"
 
 #include <algorithm>
 #include <cwctype>
+#include <map>
 #include <optional>
 
 namespace {
@@ -126,8 +128,56 @@ DeviceKind KindFromType(BYTE t) {
     }
 }
 
+// Charging sessions of voltage-based headsets (see charge_estimate.h), kept in
+// HKCU\Software\WirelessBattery\ChargeEstimate (one REG_BINARY per device key) so the estimate
+// survives an app restart, a reboot or a one-shot --list / --json run.
+constexpr const wchar_t* kChargeKey = L"Software\\WirelessBattery\\ChargeEstimate";
+
+charge_estimate::State LoadChargeState(const std::wstring& key) {
+    charge_estimate::State st;
+    DWORD size = sizeof(st);
+    // The first version stored 32 bytes (no learned speed); its fields keep their places.
+    if (RegGetValueW(HKEY_CURRENT_USER, kChargeKey, key.c_str(), RRF_RT_REG_BINARY, nullptr, &st, &size) != ERROR_SUCCESS ||
+        (size != sizeof(st) && size != charge_estimate::kV1Size))
+        return charge_estimate::State{};
+    if (size == charge_estimate::kV1Size) {
+        st.rateMilli = charge_estimate::kDefaultRateMilli;
+        st.reserved = 0;
+    }
+    return st;
+}
+
+void SaveChargeState(const std::wstring& key, const charge_estimate::State& st) {
+    RegSetKeyValueW(HKEY_CURRENT_USER, kChargeKey, key.c_str(), REG_BINARY, &st, sizeof(st));
+}
+
+int64_t WallClockSec() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    return (int64_t)((((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime) / 10000000ULL);
+}
+
+// While a G headset charges, its ADC voltage is lifted by the charger and the voltage table reads
+// far too high (G733: 85% on the cable, 19% a minute after unplugging). Replace it with an
+// estimate that starts from the last unplugged reading and follows the charge curve.
+void ApplyChargeEstimate(DeviceStatus& s, USHORT pid) {
+    static std::map<std::wstring, charge_estimate::State> states;
+    auto it = states.find(s.key);
+    if (it == states.end()) it = states.emplace(s.key, LoadChargeState(s.key)).first;
+    charge_estimate::State before = it->second;
+    // No recent unplugged reading: assume the charger adds ~300 mV and stay conservative.
+    int fallback = s.millivolts ? std::min(90, HeadsetPercent(pid, s.millivolts - 300)) : -1;
+    int measured = s.percent;
+    int pct = charge_estimate::Update(it->second, s.charging, measured, fallback, WallClockSec());
+    s.percent = pct;
+    if (pct >= 0 && s.charging) s.detail = L"estimated while charging";
+    else if (pct != measured) s.detail = L"estimated, just unplugged";
+    if (memcmp(&before, &it->second, sizeof(before)) != 0) SaveChargeState(s.key, it->second);
+}
+
 // Fills battery fields from whichever battery feature the device has. Returns false if none.
-bool ReadBattery20(Hidpp& h, BYTE idx, USHORT pid, DeviceStatus& s) {
+// `adc` is set when the level was derived from the headset ADC voltage (feature 0x1F20).
+bool ReadBattery20(Hidpp& h, BYTE idx, USHORT pid, DeviceStatus& s, bool* adc = nullptr) {
     std::vector<BYTE> p;
     if (BYTE f = h.FeatureIndex(idx, 0x1004)) {  // UNIFIED_BATTERY: get_status (fn 1)
         if (h.Call(idx, f, 1, {}, p) && p.size() >= 3) {
@@ -166,6 +216,7 @@ bool ReadBattery20(Hidpp& h, BYTE idx, USHORT pid, DeviceStatus& s) {
             s.millivolts = (p[0] << 8) | p[1];
             s.charging = p[2] == 0x03;
             if (s.millivolts) s.percent = HeadsetPercent(pid, s.millivolts);
+            if (adc) *adc = true;
             return true;
         }
     }
@@ -294,7 +345,8 @@ bool PollLogitechDevice(PollContext& ctx, USHORT pid, const std::vector<const Hi
         bool found = false;
         if (r == 1 && p.size() >= 3 && p[0] >= 2) {
             ReadNameAndType20(h, idx, s);
-            found = ReadBattery20(h, idx, pid, s);
+            bool adc = false;
+            found = ReadBattery20(h, idx, pid, s, &adc);
             std::wstring unit = found ? ReadUnitId20(h, idx) : L"";
             if (!unit.empty()) {
                 s.key = L"logi:unit:" + unit;
@@ -302,6 +354,7 @@ bool PollLogitechDevice(PollContext& ctx, USHORT pid, const std::vector<const Hi
                 // entry for a minute so it does not blink out while the link comes back.
                 if (idx == 0xFF) s.graceSec = 60;
             }
+            if (found && adc) ApplyChargeEstimate(s, pid);
             if (found && s.kind == DeviceKind::Other && longs.size() && longs[0]->page() == 0xFF43) s.kind = DeviceKind::Headset;
         } else if (r == 0 && err == 0x01) {  // "invalid sub id": a HID++ 1.0 device
             found = ReadBattery10(h, idx, s);

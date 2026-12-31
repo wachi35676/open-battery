@@ -1,10 +1,10 @@
-// Charging estimate for voltage-based headsets (src/drivers/charge_estimate.h).
-#include "../src/drivers/charge_estimate.h"
+// Charging estimate for voltage-based headsets (src/drivers/headset_charge_estimate.h).
+#include "../src/drivers/headset_charge_estimate.h"
 
 #include <cassert>
 #include <cstdio>
 
-using namespace charge_estimate;
+using namespace headset_charge_estimate;
 
 int main() {
     // Curve: 0 -> 80 % in 120 min, 80 -> 100 % in 60 min.
@@ -104,6 +104,6 @@ int main() {
     Update(W, false, 40, -1, t0 + 30 * 60 + 45 * 60);
     assert(W.rateMilli == kDefaultRateMilli);
 
-    std::puts("charge_estimate_test: ok");
+    std::puts("headset_charge_estimate_test: ok");
     return 0;
 }

@@ -8,7 +8,7 @@
 #include <vector>
 #include "devices.h"
 
-namespace settings_window {
+namespace app_settings {
 
 struct Choice {
     std::vector<std::wstring> options;
@@ -62,4 +62,4 @@ void Refresh();  // settings or readings changed elsewhere; theme changes too
 bool Visible();
 void Close();
 
-}  // namespace settings_window
+}  // namespace app_settings

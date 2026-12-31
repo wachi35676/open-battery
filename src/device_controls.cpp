@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include "audio_control.h"
-#include "headset_settings.h"
+#include "headset_controls.h"
 #include "i18n.h"
 #include "mouse_settings.h"
 

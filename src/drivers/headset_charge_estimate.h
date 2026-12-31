@@ -12,14 +12,14 @@
 // of the current (a G733 in use gained ~1-2 % in 11 min instead of 7 %). So each device learns its
 // own speed: when a session ends, the first trusted reading off the cable is compared with what
 // the curve predicted, and the speed factor moves halfway towards the observed one.
-// Pure logic, no Windows calls: unit tested in tests/charge_estimate_test.cpp.
+// Pure logic, no Windows calls: unit tested in tests/headset_charge_estimate_test.cpp.
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
-namespace charge_estimate {
+namespace headset_charge_estimate {
 
 constexpr double kFastMinutes = 120.0;  // 0 -> 80 %
 constexpr double kSlowMinutes = 60.0;   // 80 -> 100 %
@@ -111,4 +111,4 @@ inline int Update(State& s, bool charging, int measuredPct, int fallbackPct, int
     return SessionLevel(s, (double)(now - s.startAt) / 60.0);
 }
 
-}  // namespace charge_estimate
+}  // namespace headset_charge_estimate

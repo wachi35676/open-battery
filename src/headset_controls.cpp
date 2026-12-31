@@ -8,7 +8,7 @@
 // EQ bands are sign-magnitude: -3 dB is 0x83. Commands and their order are those Synapse 4 sends (decoded
 // from its device module for product 1401/1402 and checked against this headset); nothing else is ever
 // sent, in particular never EF (factory reset) or the dongle mode write.
-#include "headset_settings.h"
+#include "headset_controls.h"
 
 #include <tlhelp32.h>
 

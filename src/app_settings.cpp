@@ -1,4 +1,4 @@
-#include "settings_window.h"
+#include "app_settings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +6,7 @@
 #include "fluent.h"
 #include "i18n.h"
 
-namespace settings_window {
+namespace app_settings {
 namespace {
 
 using fluent::Look;
@@ -590,4 +590,4 @@ void Close() {
     if (g_wnd) DestroyWindow(g_wnd);
 }
 
-}  // namespace settings_window
+}  // namespace app_settings

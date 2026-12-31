@@ -27,9 +27,9 @@
 #include "widget.h"
 #include "flyout.h"
 #include "device_controls.h"
-#include "headset_settings.h"
+#include "headset_controls.h"
 #include "mouse_settings.h"
-#include "settings_window.h"
+#include "app_settings.h"
 #include "fluent.h"
 #include "app_version.h"
 
@@ -37,7 +37,7 @@ namespace {
 
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_RESULTS = WM_APP + 2;
-constexpr UINT WM_CONTROLS_STATE = WM_APP + 4;  // mouse_settings or headset_settings has a new reading
+constexpr UINT WM_CONTROLS_STATE = WM_APP + 4;  // mouse_settings or headset_controls has a new reading
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
@@ -1039,7 +1039,7 @@ flyout::Model BuildFlyoutModel(const std::wstring& expanded = L"") {
     return m;
 }
 
-void OpenSettings(settings_window::Page page = settings_window::Page::Taskbar);
+void OpenSettings(app_settings::Page page = app_settings::Page::Taskbar);
 
 void RefreshFlyout();
 
@@ -1047,7 +1047,7 @@ void OnFlyoutCommand(flyout::Command cmd, const std::wstring& key, int id, float
     switch (cmd) {
         case flyout::Command::Refresh: SetEvent(g_refreshEvt); break;
         case flyout::Command::Settings: OpenSettings(); break;
-        case flyout::Command::DesktopSettings: OpenSettings(settings_window::Page::Desktop); break;
+        case flyout::Command::DesktopSettings: OpenSettings(app_settings::Page::Desktop); break;
         case flyout::Command::History: {
             auto it = g_entries.find(key);
             if (it != g_entries.end()) battery_history::Show(g_hwnd, key, DisplayName(it->second));
@@ -1123,7 +1123,7 @@ void EnsureDesktopWidget() {
 void RefreshFlyout() {
     if (flyout::Visible()) flyout::Update(BuildFlyoutModel(flyout::Expanded()));
     if (flyout::WidgetVisible()) flyout::UpdateWidget(BuildDeskModel(), DeskOptions());
-    settings_window::Refresh();
+    app_settings::Refresh();
 }
 
 // Opens the panel by `anchor` (the clicked strip; null: the cursor, for tray icons). Falls back to the
@@ -1149,8 +1149,8 @@ bool ReadLightApps() {
 }
 
 // Everything the settings window shows, read from the current settings.
-settings_window::State BuildSettingsState() {
-    settings_window::State st;
+app_settings::State BuildSettingsState() {
+    app_settings::State st;
     st.light = ReadLightApps();
     st.widget = g_wantWidget;
     st.showAs = { { T(L"On the taskbar"), T(L"As tray icons") }, g_wantWidget ? 0 : 1 };
@@ -1177,7 +1177,7 @@ settings_window::State BuildSettingsState() {
 
     auto shown = OrderedEntries(true);
     for (TrayEntry* e : OrderedEntries(false)) {
-        settings_window::Device d;
+        app_settings::Device d;
         d.key = e->st.key;
         d.name = DisplayName(*e);
         d.kind = e->st.kind;
@@ -1224,8 +1224,8 @@ settings_window::State BuildSettingsState() {
     return st;
 }
 
-void OnSettingsAction(settings_window::Action a, int v, const std::wstring& key) {
-    using A = settings_window::Action;
+void OnSettingsAction(app_settings::Action a, int v, const std::wstring& key) {
+    using A = app_settings::Action;
     switch (a) {
         case A::ShowAs: SetMode(v == 0); break;
         case A::Style: SetRingStyle(v == 2); SetStacked(v == 1); break;
@@ -1268,7 +1268,7 @@ void OnSettingsAction(settings_window::Action a, int v, const std::wstring& key)
         case A::DesktopBackground: g_deskBackdrop = std::clamp(v, 0, 2); SaveDeskSettings(); break;
         case A::DesktopReset: g_deskPlaced = false; SaveDeskSettings(); break;
         case A::Refresh: SetEvent(g_refreshEvt); break;
-        case A::Exit: settings_window::Close(); DestroyWindow(g_hwnd); return;
+        case A::Exit: app_settings::Close(); DestroyWindow(g_hwnd); return;
         case A::OpenProject:
             ShellExecuteW(nullptr, L"open", L"https://github.com/wachi35676/open-battery", nullptr, nullptr, SW_SHOWNORMAL);
             break;
@@ -1291,9 +1291,9 @@ void OnSettingsAction(settings_window::Action a, int v, const std::wstring& key)
     RefreshFlyout();
 }
 
-void OpenSettings(settings_window::Page page) {
+void OpenSettings(app_settings::Page page) {
     flyout::Hide();
-    settings_window::Show(g_inst, page, BuildSettingsState, OnSettingsAction);
+    app_settings::Show(g_inst, page, BuildSettingsState, OnSettingsAction);
 }
 
 // ---- worker thread ----------------------------------------------------------------------------
@@ -1433,7 +1433,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 bool light = ReadLightTaskbar();
                 if (light != g_lightTaskbar) { g_lightTaskbar = light; ApplyMenuTheme(light); RedrawAll(); widget::SetLightTheme(light); }
                 RefreshFlyout();               // both follow the theme live
-                settings_window::Refresh();
+                app_settings::Refresh();
             }
             return 0;
         case WM_DESTROY:

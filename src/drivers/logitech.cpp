@@ -11,7 +11,7 @@
 // github.com/Sapd/HeadsetControl (headset voltage calibration); PRO X Wireless: G HUB's power model
 // for 046D:0ABA (pro_headset/pro_x_wireless_headset_battery.xml), checked against G HUB (#3434).
 #include "drivers.h"
-#include "charge_estimate.h"
+#include "headset_charge_estimate.h"
 
 #include <algorithm>
 #include <cwctype>
@@ -128,26 +128,26 @@ DeviceKind KindFromType(BYTE t) {
     }
 }
 
-// Charging sessions of voltage-based headsets (see charge_estimate.h), kept in
+// Charging sessions of voltage-based headsets (see headset_charge_estimate.h), kept in
 // HKCU\Software\WirelessBattery\ChargeEstimate (one REG_BINARY per device key) so the estimate
 // survives an app restart, a reboot or a one-shot --list / --json run.
 constexpr const wchar_t* kChargeKey = L"Software\\WirelessBattery\\ChargeEstimate";
 
-charge_estimate::State LoadChargeState(const std::wstring& key) {
-    charge_estimate::State st;
+headset_charge_estimate::State LoadChargeState(const std::wstring& key) {
+    headset_charge_estimate::State st;
     DWORD size = sizeof(st);
     // The first version stored 32 bytes (no learned speed); its fields keep their places.
     if (RegGetValueW(HKEY_CURRENT_USER, kChargeKey, key.c_str(), RRF_RT_REG_BINARY, nullptr, &st, &size) != ERROR_SUCCESS ||
-        (size != sizeof(st) && size != charge_estimate::kV1Size))
-        return charge_estimate::State{};
-    if (size == charge_estimate::kV1Size) {
-        st.rateMilli = charge_estimate::kDefaultRateMilli;
+        (size != sizeof(st) && size != headset_charge_estimate::kV1Size))
+        return headset_charge_estimate::State{};
+    if (size == headset_charge_estimate::kV1Size) {
+        st.rateMilli = headset_charge_estimate::kDefaultRateMilli;
         st.reserved = 0;
     }
     return st;
 }
 
-void SaveChargeState(const std::wstring& key, const charge_estimate::State& st) {
+void SaveChargeState(const std::wstring& key, const headset_charge_estimate::State& st) {
     RegSetKeyValueW(HKEY_CURRENT_USER, kChargeKey, key.c_str(), REG_BINARY, &st, sizeof(st));
 }
 
@@ -161,14 +161,14 @@ int64_t WallClockSec() {
 // far too high (G733: 85% on the cable, 19% a minute after unplugging). Replace it with an
 // estimate that starts from the last unplugged reading and follows the charge curve.
 void ApplyChargeEstimate(DeviceStatus& s, USHORT pid) {
-    static std::map<std::wstring, charge_estimate::State> states;
+    static std::map<std::wstring, headset_charge_estimate::State> states;
     auto it = states.find(s.key);
     if (it == states.end()) it = states.emplace(s.key, LoadChargeState(s.key)).first;
-    charge_estimate::State before = it->second;
+    headset_charge_estimate::State before = it->second;
     // No recent unplugged reading: assume the charger adds ~300 mV and stay conservative.
     int fallback = s.millivolts ? std::min(90, HeadsetPercent(pid, s.millivolts - 300)) : -1;
     int measured = s.percent;
-    int pct = charge_estimate::Update(it->second, s.charging, measured, fallback, WallClockSec());
+    int pct = headset_charge_estimate::Update(it->second, s.charging, measured, fallback, WallClockSec());
     s.percent = pct;
     if (pct >= 0 && s.charging) s.detail = L"estimated while charging";
     else if (pct != measured) s.detail = L"estimated, just unplugged";

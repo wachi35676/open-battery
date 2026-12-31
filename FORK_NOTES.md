@@ -17,8 +17,8 @@ check mark for fully charged devices (#1383).
 | A longer wait for sleeping Logitech receiver mice | was part of PR #93, never merged |
 | *On the left (Windows 11 with centred icons)*: the widget between the taskbar's left edge (or the Widgets button) and the Start button | |
 | *Charge rings instead of percentages*: a ring around each device icon shows the charge; exact values stay in the tooltip | from our old Customize menu; device order and left placement already exist |
-| Click panel and settings window, replacing the right-click menu: Direct2D on the Mica (or Acrylic / Clear glass) backdrop, following light and dark mode; settings laid out like the Windows Settings app | `src/flyout.cpp`, `src/settings_window.cpp`, `src/fluent.cpp`; needs Windows 11 22H2 |
-| Desktop widget: the click panel as a draggable window on the desktop, in five fixed sizes, with glass, frosted glass or solid background (Mica needs a focused window), following light and dark mode; settings page *Desktop* | `src/flyout.cpp` (a second view of the same drawing), `src/settings_window.cpp` |
+| Click panel and settings window, replacing the right-click menu: Direct2D on the Mica (or Acrylic / Clear glass) backdrop, following light and dark mode; settings laid out like the Windows Settings app | `src/flyout.cpp`, `src/app_settings.cpp`, `src/fluent.cpp`; needs Windows 11 22H2 |
+| Desktop widget: the click panel as a draggable window on the desktop, in five fixed sizes, with glass, frosted glass or solid background (Mica needs a focused window), following light and dark mode; settings page *Desktop* | `src/flyout.cpp` (a second view of the same drawing), `src/app_settings.cpp` |
 | *Start with Windows* is a per-user Task Scheduler logon task (ten seconds after sign-in), migrated from the Run value at startup; the Run value is the fallback | `src/main.cpp` (`InitAutostart`) |
 | Visual Studio build (`build-msvc.cmd`), and a one-line MSVC compile fix in `razer_headset.cpp` | |
 
